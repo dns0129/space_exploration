@@ -15,7 +15,7 @@ const skyVertex = /* glsl */ `
     // A sky direction has no world position. Ignore both camera translation
     // and the parent's metre conversion used by the walking render pass.
     vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-    gl_Position = vec4(clip.xy, clip.w * 0.999, clip.w);
+    gl_Position = clip.xyww;
   }
 `;
 
@@ -121,6 +121,7 @@ const skyFragment = /* glsl */ `
     float latitudeScale = max(cos(latitude), 0.035);
     float selected = starHash(cell + seed);
     float present = step(selected, density * latitudeScale);
+    if (present < 0.5) return vec3(0.0);
     vec2 center = vec2(starHash(cell + seed + 11.3), starHash(cell + seed + 53.7)) * 0.48 + 0.26;
     vec2 offset = fract(grid) - center;
     offset.x *= latitudeScale;
@@ -149,6 +150,7 @@ const skyFragment = /* glsl */ `
     float latitudeScale = max(cos((uv.y - 0.5) * 3.14159265359), 0.035);
     float galacticPlane = exp(-abs(uv.y - 0.5) * 19.0);
     float present = step(starHash(cell + seed), density * latitudeScale * (0.78 + 0.55 * galacticPlane));
+    if (present < 0.5) return vec3(0.0);
     vec2 center = vec2(starHash(cell + seed + 11.3), starHash(cell + seed + 53.7)) * 0.48 + 0.26;
     vec2 metric = vec2(latitudeScale, 1.0);
     vec2 offset = (fract(grid) - center) * metric;
@@ -223,6 +225,7 @@ const skyFragment = /* glsl */ `
 /** Direct panorama rendering avoids Three's equirectangular-to-cube downsample. */
 export class GalaxySky {
   readonly mesh: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  revision = 0;
   private readonly rotation = new THREE.Euler();
   private readonly rotationMatrix = new THREE.Matrix4();
   private readonly blackTexture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
@@ -251,32 +254,36 @@ export class GalaxySky {
       },
       side: THREE.BackSide,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true, depthFunc: THREE.LessEqualDepth,
       toneMapped: false,
     });
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 32), material);
     this.mesh.name = "native-panorama-galaxy";
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -1000;
-    this.mesh.onBeforeRender = (_renderer, _scene, camera) => {
-      const uniforms = this.mesh.material.uniforms;
-      const target = this.blackHoleLens;
-      if (!target || uniforms.blackHoleVariant.value < 0.5) {
-        uniforms.lensEnabled.value = 0;
-        uniforms.lensRadiusOverDistance.value = 0;
-        return;
-      }
-      target.getWorldPosition(this.lensPosition);
-      target.getWorldScale(this.lensScale);
-      camera.getWorldPosition(this.cameraPosition);
-      this.lensPosition.sub(this.cameraPosition);
-      const distance = this.lensPosition.length();
-      const radius = Math.abs(this.lensScale.x);
-      const enabled = distance > radius && radius > 0;
-      uniforms.lensEnabled.value = enabled ? 1 : 0;
-      uniforms.lensRadiusOverDistance.value = enabled ? radius / distance : 0;
-      if (enabled) uniforms.lensDirection.value.copy(this.lensPosition).multiplyScalar(1 / distance);
-    };
+    // Opaque bodies fill depth first. The far-plane sky then shades only
+    // uncovered samples, before clouds, atmosphere and the transparent disk.
+    this.mesh.renderOrder = 1000;
+    this.mesh.onBeforeRender = (_renderer, _scene, camera) => this.updateLens(camera);
+  }
+
+  updateLens(camera: THREE.Camera) {
+    const uniforms = this.mesh.material.uniforms;
+    const target = this.blackHoleLens;
+    if (!target || uniforms.blackHoleVariant.value < 0.5) {
+      uniforms.lensEnabled.value = 0;
+      uniforms.lensRadiusOverDistance.value = 0;
+      return;
+    }
+    target.getWorldPosition(this.lensPosition);
+    target.getWorldScale(this.lensScale);
+    camera.getWorldPosition(this.cameraPosition);
+    this.lensPosition.sub(this.cameraPosition);
+    const distance = this.lensPosition.length();
+    const radius = Math.abs(this.lensScale.x);
+    const enabled = distance > radius && radius > 0;
+    uniforms.lensEnabled.value = enabled ? 1 : 0;
+    uniforms.lensRadiusOverDistance.value = enabled ? radius / distance : 0;
+    if (enabled) uniforms.lensDirection.value.copy(this.lensPosition).multiplyScalar(1 / distance);
   }
 
   /** The target's unit radius is its shadow; uniform world scale supplies flight units. */
@@ -292,6 +299,7 @@ export class GalaxySky {
 
   /** The caller owns panorama texture loading and disposal. */
   setTexture(texture: THREE.Texture | null) {
+    this.revision++;
     this.mesh.material.uniforms.skyMap.value = texture ?? this.blackTexture;
     this.mesh.material.uniforms.hasMap.value = texture ? 1 : 0;
     if (texture) {
@@ -307,16 +315,26 @@ export class GalaxySky {
 
   /** Rotation uses the same convention as Scene.backgroundRotation. */
   setView(rotation: readonly number[], intensity: number, visibility = 1, enabled = true, variant: GalaxySkyVariant = "milky-way") {
+    const uniforms = this.mesh.material.uniforms;
+    visibility = THREE.MathUtils.clamp(visibility, 0, 1);
+    if (this.rotation.x === -rotation[0] && this.rotation.y === -rotation[1] && this.rotation.z === -rotation[2]
+      && uniforms.intensity.value === intensity && uniforms.visibility.value === visibility
+      && uniforms.riftVariant.value === Number(variant === "echo-rift")
+      && uniforms.blackHoleVariant.value === Number(variant === "black-hole")
+      && this.mesh.visible === (enabled && visibility > 0.001)) return;
+    this.revision++;
     this.rotation.set(-rotation[0], -rotation[1], -rotation[2]);
     this.mesh.material.uniforms.skyRotation.value.setFromMatrix4(this.rotationMatrix.makeRotationFromEuler(this.rotation));
     this.mesh.material.uniforms.intensity.value = intensity;
-    this.mesh.material.uniforms.visibility.value = THREE.MathUtils.clamp(visibility, 0, 1);
+    this.mesh.material.uniforms.visibility.value = visibility;
     this.mesh.material.uniforms.riftVariant.value = variant === "echo-rift" ? 1 : 0;
     this.mesh.material.uniforms.blackHoleVariant.value = variant === "black-hole" ? 1 : 0;
     this.mesh.visible = enabled && visibility > 0.001;
   }
 
   setDetailed(enabled: boolean) {
+    if (this.mesh.material.uniforms.detail.value === Number(enabled)) return;
+    this.revision++;
     this.mesh.material.uniforms.detail.value = enabled ? 1 : 0;
   }
 

@@ -1,5 +1,10 @@
 import * as THREE from "three";
 
+/** Avoid dirtying DOM attributes or triggering observers on every animation frame. */
+export function publishMetric(canvas: HTMLElement, key: string, value: string) {
+  if (canvas.dataset[key] !== value) canvas.dataset[key] = value;
+}
+
 /** Asynchronous GPU timings; RAF intervals alone cannot identify a GPU bottleneck. */
 export class RenderMetrics {
   private readonly gl: WebGL2RenderingContext;
@@ -39,10 +44,10 @@ export class RenderMetrics {
       this.pending.push(this.active); this.active = null;
     }
     const canvas = this.renderer.domElement;
-    canvas.dataset.drawCalls = String(this.renderer.info.render.calls);
-    canvas.dataset.triangles = String(this.renderer.info.render.triangles);
-    canvas.dataset.renderWidth = String(canvas.width);
-    canvas.dataset.renderHeight = String(canvas.height);
+    publishMetric(canvas, "drawCalls", String(this.renderer.info.render.calls));
+    publishMetric(canvas, "triangles", String(this.renderer.info.render.triangles));
+    publishMetric(canvas, "renderWidth", String(canvas.width));
+    publishMetric(canvas, "renderHeight", String(canvas.height));
     this.renderer.info.autoReset = true;
   }
   dispose() {

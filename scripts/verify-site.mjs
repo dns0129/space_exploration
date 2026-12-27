@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFile, mkdir } from "node:fs/promises";
+import { readFile, mkdir, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { chromium, expect, devices } from "@playwright/test";
 import { PNG } from "pngjs";
 import { verifyBetelgeuseFlight } from "./verify-betelgeuse.mjs";
-import { verifyBlackHoleFlight } from "./verify-black-hole.mjs";
+import { verifyBlackHoleFlight, verifyTidalLanding } from "./verify-black-hole.mjs";
 import { verifyBarnardFlight } from "./verify-barnard.mjs";
 import { verifyEchoRiftFlight } from "./verify-echo-rift.mjs";
 import { verifySurfaceFlight } from "./verify-surface.mjs";
@@ -22,9 +22,16 @@ const base = process.env.VOYAGER_SITE_BASE || "/space_exploration/";
 const version = JSON.parse(
   await readFile(resolve(root, "version.json"), "utf8"),
 );
-assert.equal(version.download.revision, version.revision);
-assert.equal(version.download.url, base + "downloads/voyager-warp.zip");
-assert.match(version.download.sha256, /^[a-f0-9]{64}$/);
+const downloads = [
+  [version.download, "voyager-warp.zip", "下载离线版"],
+  [version.directoryDownload, "voyager-directory.zip", "目录离线版"],
+];
+for (const [download, filename] of downloads) {
+  assert.equal(download.revision, version.revision);
+  assert.equal(download.url, base + "downloads/" + filename);
+  assert.match(download.sha256, /^[a-f0-9]{64}$/);
+  assert(Number.isSafeInteger(download.size) && download.size > 0);
+}
 const types = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -48,11 +55,12 @@ const server = createServer(async (req, res) => {
       res.writeHead(404).end();
       return;
     }
-    const data = await readFile(file);
+    // Checking download headers should not buffer either full offline package.
+    const data = req.method === "HEAD" ? undefined : await readFile(file);
     res.writeHead(200, {
       "Content-Type": types[extname(file)] || "application/octet-stream",
       "Cache-Control": "no-store",
-      "Content-Length": data.length,
+      "Content-Length": data?.length ?? (await stat(file)).size,
     });
     res.end(data);
   } catch {
@@ -83,10 +91,6 @@ try {
       reducedMotion: "reduce",
     });
     const page = await context.newPage();
-    const offlineDownload = await page.request.head(origin + version.download.url);
-    assert.equal(offlineDownload.status(), 200, "The complete latest offline package is published under the site base path");
-    assert.equal(Number(offlineDownload.headers()["content-length"]), version.download.size);
-    await offlineDownload.dispose();
     const errors = [],
       requests = [],
       failed = [];
@@ -103,6 +107,14 @@ try {
     await expect(page.getByRole("heading", { level: 1 })).toContainText(
       "去看更远的",
     );
+    for (const [download, filename, label] of downloads) {
+      const href = `${download.url}?build=${version.revision}`;
+      await expect(page.getByRole("link", { name: label })).toHaveAttribute("href", href);
+      const response = await page.request.head(origin + href);
+      assert.equal(response.status(), 200, filename);
+      assert.equal(Number(response.headers()["content-length"]), download.size, filename);
+      await response.dispose();
+    }
     const image = await page
       .locator(".hero-planet img")
       .evaluate(async (image) => {
@@ -110,6 +122,27 @@ try {
         return image.naturalWidth;
       });
     assert.equal(image, 900, "Home must show the actual rendered Earth poster");
+    if (!mobile) {
+      const viewport = page.viewportSize();
+      for (const width of [320, 380, 393, 760, 768, 1102, viewport.width]) {
+        await page.setViewportSize({ ...viewport, width });
+        const layout = await page.evaluate(() => {
+          const bounds = (selector) => document.querySelector(selector).getBoundingClientRect();
+          const launch = bounds(".header-launch");
+          const caption = bounds(".planet-coordinate");
+          const range = document.createRange();
+          range.selectNodeContents(document.querySelector(".header-launch").firstChild);
+          return {
+            fits: document.documentElement.scrollWidth <= innerWidth,
+            singleLine: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size === 1,
+            launch: launch.height <= 50 && launch.left >= bounds(".site-header .site-brand").right,
+            caption: caption.right <= bounds(".hero").right,
+          };
+        });
+        for (const [key, valid] of Object.entries(layout))
+          assert(valid, `Home ${key} failed at ${width}px`);
+      }
+    }
     assert(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -129,6 +162,19 @@ try {
         page.getByRole("button", { name: "打开导航" }),
       ).toHaveAttribute("aria-expanded", "false");
     }
+    const sites = page.locator("#tidal-worlds [data-route]");
+    await expect(sites).toHaveCount(3);
+    for (const id of ["miller", "mann", "edmunds"]) {
+      const link = page.locator(`#tidal-worlds [data-route="${id}"]`);
+      await expect(link).toHaveAttribute("href", new RegExp(`game.html.*#map=black-hole&orbit=${id}$`));
+      const poster = link.locator("img");
+      await poster.scrollIntoViewIfNeeded();
+      assert.deepEqual(await poster.evaluate(async img => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; }), [1200, 800]);
+    }
+    await page.locator('[data-group="black-hole"]').click();
+    await expect(page.locator("[data-destination]:visible")).toHaveCount(4);
+    await page.locator('[data-group="all"]').click();
+    await expect(page.locator("[data-destination]:visible")).toHaveCount(59);
     await page.getByRole("button", { name: "巴纳德星 b", exact: true }).click();
     await expect(page.locator("#destination-name")).toHaveText("巴纳德星 b");
     await expect(page.locator("#destination-link")).toHaveAttribute("href", new RegExp("game.html.*#planet=barnard-b$"));
@@ -144,6 +190,20 @@ try {
       // Full-page capture resets touch emulation in system Chromium; retain it before opening the game.
       fullPage: !mobile,
     });
+    // Playwright may disable BFCache. Replay its persisted lifecycle on the
+    // homepage and check both the immediate request and a later focus check.
+    const versionChecks = () => requests.filter(url => url.startsWith(origin + base + "version.json?")).length;
+    const beforeRestore = versionChecks();
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await expect.poll(versionChecks).toBeGreaterThan(beforeRestore);
+    const afterRestore = versionChecks();
+    await expect.poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      return versionChecks();
+    }).toBeGreaterThan(afterRestore);
     await page.getByRole("link", { name: "观测海王星", exact: true }).click();
     await expect(page.locator("#canvas-host")).toHaveAttribute(
       "data-body",
@@ -252,12 +312,16 @@ try {
     await verifyBlackHoleFlight(page);
     await verifyBarnardFlight(page);
     await verifySurfaceFlight(page);
+    const loadedWalkingEngine = () => requests.some(url => /\/assets\/rapier-[^/]+\.js$/.test(new URL(url).pathname));
+    assert(!loadedWalkingEngine(), "Browsing, flying and landing must not preload the walking physics engine");
     await verifyWalkingFlight(page);
+    assert(loadedWalkingEngine(), "The first walk must load Rapier from this build");
     await page.screenshot({ path: resolve(output, `landed-${name}.png`) });
     await verifyStationVisit(page);
     await page.screenshot({ path: resolve(output, `station-interior-${name}.png`) });
     await verifyBridgeEarthShot(page);
     await verifyStarMap(page);
+    await verifyTidalLanding(page, mobile ? "edmunds" : "miller");
     // A changed deployment offers refresh and leaves the current flight intact.
     await page.route("**/version.json?*", (route) =>
       route.fulfill({

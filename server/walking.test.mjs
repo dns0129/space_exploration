@@ -125,23 +125,26 @@ test("low gravity changes horizontal acceleration, braking and airborne steering
 });
 
 test("steep slopes block uphill walking and allow gravity-driven downhill motion", () => {
-  let sample;
   const body = world.bodies.find(candidate => candidate.id === "naiad");
-  for (let i = 0; i < 100 && !sample; i++) {
-    const normal = new THREE.Vector3(Math.sin(i * 2.4), Math.cos(i * 0.7), Math.cos(i * 2.4)).normalize();
-    const state = outside(body.id, normal);
-    const up = state.walker.outward;
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(state.walker.orientation);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(state.walker.orientation);
-    const radius = body.radius * world.unitsKm * 1000;
-    const height = terrainHeightKm(body.id, up.toArray()) * 1000;
-    const slope = direction => (terrainHeightKm(body.id, up.clone().multiplyScalar(radius)
-      .addScaledVector(direction, 0.1).normalize().toArray()) * 1000 - height) / 0.1;
-    const direction = forward.clone().multiplyScalar(slope(forward)).addScaledVector(right, slope(right)).normalize();
-    if (slope(direction) > 2) sample = { ...state, direction };
-  }
-  assert(sample, "terrain includes a reproducible steep edge");
-  const { ship, walker, direction } = sample;
+  // A real checkpoint on the side of a cliff. A safe exit now deliberately
+  // avoids this slope, so test resuming a hike there independently of spawn.
+  const ship = landed(body.id, new THREE.Vector3(Math.sin(4.8), Math.cos(1.4), Math.cos(4.8)).normalize());
+  const walker = new WalkingDynamics();
+  walker.restore({
+    bodyId: body.id, offsetM: [-0.1216266576, 9.3676502286, -4.198258096],
+    velocityMps: [0, 0, 0], pitch: 0, grounded: false,
+    orientation: [-0.00373109, 0.07117704, 0.64503191, 0.76082439],
+  }, ship);
+  assert(walker.active);
+  const up = walker.outward;
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(walker.orientation);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(walker.orientation);
+  const radius = body.radius * world.unitsKm * 1000;
+  const height = terrainHeightKm(body.id, up.toArray()) * 1000;
+  const slope = direction => (terrainHeightKm(body.id, up.clone().multiplyScalar(radius)
+    .addScaledVector(direction, 0.1).normalize().toArray()) * 1000 - height) / 0.1;
+  const direction = forward.clone().multiplyScalar(slope(forward)).addScaledVector(right, slope(right)).normalize();
+  assert(slope(direction) > 2, "checkpoint is still on an unwalkable cliff");
   walker.orientation.setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), direction, walker.outward));
   const initial = walker.offsetM.clone();
   step(walker, 0.5, { ...emptyInput(), throttle: 1 });
@@ -154,6 +157,7 @@ test("steep slopes block uphill walking and allow gravity-driven downhill motion
   step(walker, 0.2, { ...emptyInput(), throttle: 1 });
   assert(walker.groundClearanceM > 0);
   assert(walker.velocity.dot(walker.outward) < 0, "radial gravity pulls the airborne character down");
+  walker.reset();
 });
 
 test("tiny-moon return assist prevents a jump from drifting away while reporting the moon's actual gravity", () => {

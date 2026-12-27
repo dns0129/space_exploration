@@ -21,6 +21,10 @@ const byId = id => world.bodies.find(body => body.id === id);
 const apiRequest = (url, path, body, cookie) => new Promise((resolve, reject) => {
   const payload = body === undefined ? undefined : JSON.stringify(body);
   const req = request(url + path, {
+    // The server and test share an event loop. Synchronous terrain builds can
+    // outlast keep-alive before Node processes a stale pooled socket's close.
+    // Persist identity through the cookie across independent connections.
+    agent: false,
     method: payload === undefined ? "GET" : "POST",
     headers: { ...(cookie ? { cookie } : {}), ...(payload ? { "content-type": "application/json" } : {}) },
   }, response => {

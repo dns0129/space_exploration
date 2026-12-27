@@ -78,6 +78,11 @@ export const SURFACE_MAPS: Partial<Record<BodyId, SurfaceMap>> = {
   "barnard-b": { ...rock("barnard-b-8k.jpg", 8192, 0.005, 0.11), compactFile: "barnard-b-4k.jpg", concept: true },
   "barnard-c": { ...rock("barnard-c-8k.jpg", 8192, 0.004, 0.1), compactFile: "barnard-c-4k.jpg", concept: true },
   "barnard-e": { ...rock("barnard-e-8k.jpg", 8192, 0.007, 0.12), compactFile: "barnard-e-4k.jpg", concept: true },
+  // Water colour encodes current and depth, not elevation. Only use fine
+  // ripples there; reserve image-derived slopes for the ice and sandstone.
+  miller: { ...rock("miller-8k.jpg", 8192, 0, 0.032), compactFile: "miller-4k.jpg", concept: true },
+  mann: { ...rock("mann-8k.jpg", 8192, 0.0023, 0.075), compactFile: "mann-4k.jpg", concept: true },
+  edmunds: { ...rock("edmunds-8k.jpg", 8192, 0.0033, 0.1), compactFile: "edmunds-4k.jpg", concept: true },
 };
 
 export const surfaceMapLabel = (id: BodyId) => {

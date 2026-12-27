@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { cloneHullFinish, mergeHullParts } from "./hull-geometry.ts";
 
 type Point = [number, number, number];
 
@@ -21,9 +22,29 @@ export function createStarshipHull() {
           vec3 p = vHullPosition * 42000.0;
           float filtered = 1.0 - smoothstep(0.3, 1.2, max(length(dFdx(p)), length(dFdy(p))));
           roughnessFactor = clamp(roughnessFactor + sin(p.z + sin(p.x * 0.03)) * 0.035 * filtered, 0.18, 1.0);
+        `)
+        // With reflections off the ring's framing would otherwise be black
+        // against space. Fade the soft fill out as the HDR probe takes over.
+        .replace("#include <opaque_fragment>", `
+          float fill = 1.0;
+          #ifdef USE_ENVMAP
+            fill = 1.0 - smoothstep(0.0, 0.6, envMapIntensity);
+          #endif
+          float incident = 0.0;
+          #if NUM_DIR_LIGHTS > 0
+            incident = saturate(dot(directionalLights[0].color, vec3(0.16, 0.21, 0.09)));
+          #elif NUM_POINT_LIGHTS > 0
+            incident = saturate(dot(pointLights[0].color, vec3(0.16, 0.21, 0.09)));
+          #endif
+          float rim = pow(1.0 - saturate(dot(geometryViewDir, normal)), 3.0);
+          float sky = smoothstep(-0.62, 0.64, normal.y + 0.22 * normal.x);
+          vec3 bounce = vec3(0.68, 0.84, 1.0) * (diffuseColor.rgb * (0.12 + 0.14 * sky)
+            + metalnessFactor * (0.012 + 0.022 * sky + 0.052 * rim));
+          outgoingLight += bounce * fill * (0.17 + 0.885 * incident);
+          #include <opaque_fragment>
         `);
     };
-    material.customProgramCacheKey = () => "terra-hull-filtered-machining-v1";
+    material.customProgramCacheKey = () => "terra-hull-filtered-machining-v2";
     return material;
   };
   const titanium = metal(0x909a9e, 0.62, 0.34);
@@ -36,26 +57,44 @@ export function createStarshipHull() {
     clearcoat: 1, clearcoatRoughness: 0.06, emissive: 0x163941, emissiveIntensity: 0.16, side: THREE.DoubleSide });
   const cyan = new THREE.MeshBasicMaterial({ color: 0x9bdde7, toneMapped: false });
   const amber = new THREE.MeshBasicMaterial({ color: 0xd1a56a, toneMapped: false });
-  const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const batches = new Map<THREE.Material, { geometry: THREE.BufferGeometry }[]>();
+  const transform = new THREE.Matrix4(), translation = new THREE.Vector3(), scale = new THREE.Vector3(1, 1, 1);
+  const attitude = new THREE.Quaternion(), angles = new THREE.Euler();
   const add = (geometry: THREE.BufferGeometry, material: THREE.Material, position: Point = [0, 0, 0], rotation: Point = [0, 0, 0]) => {
-    const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-    if (flat !== geometry) geometry.dispose();
-    flat.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...position),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(...rotation)), new THREE.Vector3(1, 1, 1)));
+    attitude.setFromEuler(angles.set(...rotation));
+    geometry.applyMatrix4(transform.compose(translation.set(...position), attitude, scale));
     const bucket = batches.get(material) ?? [];
-    bucket.push(flat); batches.set(material, bucket);
+    bucket.push({ geometry }); batches.set(material, bucket);
   };
   const box = (size: Point, position: Point, material: THREE.Material, rotation: Point = [0, 0, 0]) =>
     add(new THREE.BoxGeometry(...size), material, position, rotation);
+  // RoundedBoxGeometry emits six independent vertices per quad to support
+  // atlas UVs. Weld each distinct untextured module once before placing copies.
+  const modules = new Map<string, THREE.BufferGeometry>();
+  const rounded = (size: Point, radius: number) => {
+    const key = [...size, radius].join();
+    let module = modules.get(key);
+    if (!module) {
+      const flat = new RoundedBoxGeometry(...size, 1, radius);
+      const untextured = new THREE.BufferGeometry()
+        .setAttribute("position", flat.attributes.position)
+        .setAttribute("normal", flat.attributes.normal);
+      module = mergeVertices(untextured, 1e-8);
+      modules.set(key, module);
+      untextured.dispose();
+      flat.dispose();
+    }
+    return module.clone();
+  };
   const bevel = (size: Point, position: Point, material: THREE.Material, radius = 0.002, rotation: Point = [0, 0, 0]) =>
-    add(new RoundedBoxGeometry(...size, 1, radius), material, position, rotation);
+    add(rounded(size, radius), material, position, rotation);
   const cylinder = (top: number, bottom: number, length: number, position: Point, material: THREE.Material, segments = 64) =>
     add(new THREE.CylinderGeometry(top, bottom, length, segments), material, position, [Math.PI / 2, 0, 0]);
   const torus = (radius: number, tube: number, z: number, material: THREE.Material, x = 0, y = 0) =>
     add(new THREE.TorusGeometry(radius, tube, 8, 128), material, [x, y, z]);
   const spar = (a: Point, b: Point, width: number, depth: number, material: THREE.Material) => {
     const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b);
-    const geometry = new RoundedBoxGeometry(width, start.distanceTo(end), depth, 1, Math.min(width, depth) * 0.12);
+    const geometry = rounded([width, start.distanceTo(end), depth], Math.min(width, depth) * 0.12);
     geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), end.clone().sub(start).normalize()));
     add(geometry, material, start.add(end).multiplyScalar(0.5).toArray());
   };
@@ -65,7 +104,6 @@ export function createStarshipHull() {
     if (both) for (let i = 1; i < points.length - 1; i++) vertices.push(...points[0], ...points[i + 1], ...points[i]);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(vertices.length / 3 * 2), 2));
     geometry.computeVertexNormals(); add(geometry, material);
   };
   const annulus = (inner: number, outer: number, depth: number, z: number, material: THREE.Material,
@@ -205,17 +243,30 @@ export function createStarshipHull() {
   }
 
   let surface!: THREE.Mesh;
-  for (const [material, geometries] of batches) {
-    const merged = mergeGeometries(geometries);
-    geometries.forEach(geometry => geometry.dispose());
-    if (!merged) throw new Error("Incompatible starship hull attributes");
-    merged.computeBoundingSphere();
-    const mesh = new THREE.Mesh(merged, material);
+  for (const module of modules.values()) module.dispose();
+  for (const [material, parts] of batches) {
+    const mesh = new THREE.Mesh(mergeHullParts(parts), material);
     mesh.name = "TERRA hull / " + (material === glass ? "bridge glazing" : "manufactured geometry");
     group.add(mesh);
     if (material === titanium) surface = mesh;
   }
   return { group, surface };
+}
+
+/** The body-space layout is already baked into the hull buffers. Create a
+ * fresh identity root for piloting, independent of orbital transforms, layer
+ * visibility and station lighting. SolarScene owns both views' lifetimes. */
+export function createPilotedHull(template?: THREE.Group) {
+  if (!template) return createStarshipHull().group;
+  const group = new THREE.Group();
+  group.name = template.name;
+  for (const panel of template.children) {
+    if (!(panel instanceof THREE.Mesh)) continue;
+    const mesh = new THREE.Mesh(panel.geometry, cloneHullFinish(panel.material));
+    mesh.name = panel.name;
+    group.add(mesh);
+  }
+  return group;
 }
 
 /** Small analytical HDR reflection probe for broad celestial/albedo fill.

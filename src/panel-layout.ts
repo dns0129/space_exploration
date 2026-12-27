@@ -3,6 +3,44 @@ import "./panel-layout.css";
 type Dock = "left" | "right" | "bottom";
 type Workspace = Record<Dock, HTMLElement>;
 
+const icons: Record<string, string> = {
+  bodies: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M6 12C-7 25 29 9 21 6c-1-.4-3.4 0-5 1",
+  destinations: "M20 11c0 5-8 11-8 11S4 16 4 11a8 8 0 0 1 16 0M15 11a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  "body-info": "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3c-6 3-6 15 0 18 6-3 6-15 0-18",
+  "view-tools": "M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m13-3a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  altitude: "m5 10 7-6 7 6M5 16l7-6 7 6M4 21h16",
+  placement: "m6 4 6 6 6-6m-6 6v6M2 16l4-2m16 2-4-2M2 16l10 5 10-5",
+  settings: "M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  navigation: "M12 2 4 21l8-5 8 5Z",
+  toolbar: "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M7 12h10m-8 0-3 5m9-5 3 5M12 4v5",
+  warp: "m9 5 7 7-7 7m5-14 7 7-7 7M3 12h8",
+  propulsion: "M3 17a9 9 0 1 1 18 0M12 15l5-6M7 19h10M5 12h2m5-7v2",
+  status: "M2 13h5l3-8 4 14 3-8 2 2h3",
+  surface: "M12 2v13m-5-5 5 5 5-5M3 17v4h18v-4",
+  walking: "M14 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0m-9 9 3-4h6l4 4h3M12 9l-2 6-5 5m5-5 5 2 2 5",
+  "deck-map": "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3Zm6-3v15m6-12v15",
+  instruments: "M3 3h18v16H3ZM6 15v-4m4 4V7m4 8v-3m4 3V9",
+  touch: "M8 9V4a2 2 0 0 1 4 0v7m0-3 6 1q3 1 2 6l-2 6h-8l-8-9q1-3 6 1v-4",
+  keys: "M2 5h20v14H2ZM6 9h1m4 0h1m4 0h1M7 15h10",
+};
+
+const glyph = (path: string) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+
+
+// Native activation of HUD buttons must not issue a brake or jump command.
+function panelButton(label: string) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  for (const event of ["keydown", "keyup"] as const) {
+    button.addEventListener(event, e => {
+      if (e.code === "Space" || e.code === "Enter") e.stopPropagation();
+    });
+  }
+  return button;
+}
+
 /** Keep the existing controls and handlers; only their layout and disclosure change. */
 export class PanelLayout {
   private observe: Workspace;
@@ -27,12 +65,46 @@ export class PanelLayout {
     this.panel("#flight-propulsion", "推进控制", "propulsion", this.flight.right);
     this.panel(".flight-title", "航行状态", "status", this.flight.right);
     this.panel("#flight-surface", "着陆系统", "surface", this.flight.right);
-    this.panel("#walking-panel", "探索仪表", "walking", this.flight.right);
-    this.panel("#station-map", "舰内导览", "deck-map", this.flight.right);
+    const walkingPanel = this.panel("#walking-panel", "探索仪表", "walking", this.flight.right);
+    // A landing can finish while the pilot is looking at another panel.
+    // Reveal the exit button once, without following live telemetry changes.
+    let wasVisible = false;
+    new ResizeObserver(([entry]) => {
+      const visible = entry.contentRect.height > 0;
+      if (visible && !wasVisible) this.flight.right.scrollTop = 0;
+      wasVisible = visible;
+    }).observe(walkingPanel);
+    this.panel("#station-map", "舰内导览", "deck-map", this.flight.left);
     this.panel(".flight-instruments", "航行仪表", "instruments", this.flight.bottom);
     this.panel(".flight-touch", "触屏操控", "touch", this.flight.bottom);
     this.panel(".flight-key-guide", "快捷操作", "keys", this.flight.right, false);
+    this.addRailControls();
+    this.addFocusMode();
+    this.fitTargetMarker();
     this.expand(this.settings, true);
+  }
+
+  // Read the panel boundaries only when the layout changes. In portrait
+  // the two side docks sit together above the view, with touch pads below.
+  private fitTargetMarker() {
+    const marker = document.querySelector<HTMLElement>("#flight-marker")!;
+    const ui = document.querySelector<HTMLElement>("#flight-ui")!;
+    const { left, right, bottom } = this.flight;
+    const observer = new ResizeObserver(() => {
+      const frame = ui.getBoundingClientRect();
+      if (!frame.width || !frame.height) return;
+      const l = left.getBoundingClientRect(), r = right.getBoundingClientRect();
+      const base = bottom.getBoundingClientRect();
+      const stacked = r.left - l.right < 144;
+      const top = (stacked ? Math.max(l.bottom, r.bottom) : Math.max(l.top, r.top)) - frame.top;
+      const lower = (base.height ? base.top - frame.top : frame.height);
+      const inset = Math.min(24, Math.max(0, (lower - top) / 4));
+      marker.style.setProperty("--nav-left", `${(stacked ? 0 : l.right - frame.left) + 60}px`);
+      marker.style.setProperty("--nav-right", `${(stacked ? frame.width : r.left - frame.left) - 60}px`);
+      marker.style.setProperty("--nav-top", `${top + inset}px`);
+      marker.style.setProperty("--nav-bottom", `${lower - inset}px`);
+    });
+    for (const node of [ui, left, right, bottom]) observer.observe(node);
   }
 
   setMode(flying: boolean) {
@@ -49,6 +121,65 @@ export class PanelLayout {
 
   closeSettings() {
     this.expand(this.settings, false);
+  }
+
+  private addRailControls() {
+    const strip = this.bodies.querySelector<HTMLElement>(".ui-panel-inner")!;
+    const stepper = document.createElement("div");
+    stepper.className = "rail-stepper";
+    const controls = [-1, 1].map(direction => {
+      const button = panelButton(direction < 0 ? "向前浏览天体" : "向后浏览天体");
+      button.setAttribute("aria-controls", "panel-content-bodies");
+      button.innerHTML = glyph(direction < 0 ? "m15 6-6 6 6 6" : "m9 6 6 6-6 6");
+      button.onclick = () => strip.scrollBy({
+        left: direction * Math.max(50, strip.clientWidth - 42),
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
+      stepper.append(button);
+      return button;
+    });
+    this.bodies.append(stepper);
+    const sync = () => {
+      const limit = strip.scrollWidth - strip.clientWidth;
+      stepper.hidden = limit < 2;
+      controls[0].disabled = strip.scrollLeft < 1;
+      controls[1].disabled = strip.scrollLeft >= limit - 1;
+    };
+    strip.addEventListener("scroll", sync, { passive: true });
+    new ResizeObserver(sync).observe(strip);
+    new MutationObserver(sync).observe(this.bodies, { attributeFilter: ["aria-label"] });
+  }
+
+  private addFocusMode() {
+    // The camera remains interactive, with touch controls and telemetry intact.
+    const button = panelButton("精简驾驶台");
+    button.id = "focus-hud";
+    button.className = "icon-button";
+    button.innerHTML = glyph("M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 12h8");
+    button.setAttribute("aria-pressed", "false");
+    const restore: HTMLElement[] = [];
+    button.title = "精简驾驶台 · 收起次要仪表";
+    button.onclick = () => {
+      const compact = button.getAttribute("aria-pressed") !== "true";
+      button.setAttribute("aria-pressed", String(compact));
+      button.title = compact ? "恢复完整驾驶台" : "精简驾驶台 · 收起次要仪表";
+      const root = this.flight.left.parentElement!;
+      if (compact) {
+        // Use the existing landing, return and camera controls, even if a
+        // player folded those panels. Restore their choices on leaving.
+        for (const id of ["navigation", "toolbar", "walking", "warp"]) {
+          const panel = root.querySelector<HTMLElement>(`[data-panel="${id}"]`)!;
+          if (panel.dataset.collapsed !== "true") continue;
+          restore.push(panel);
+          this.expand(panel, true);
+        }
+      } else {
+        for (const panel of restore.splice(0)) this.expand(panel, false);
+      }
+      root.classList.toggle("ui-compact", compact);
+      this.flight.left.scrollTop = this.flight.right.scrollTop = 0;
+    };
+    document.querySelector(".header-tools")!.prepend(button);
   }
 
   private workspace(parent: Element, mode: string): Workspace {
@@ -76,17 +207,10 @@ export class PanelLayout {
     inner.className = "ui-panel-inner";
     inner.append(...panel.childNodes);
     body.append(inner);
-    const toggle = document.createElement("button");
-    toggle.type = "button";
+    const toggle = panelButton(title);
     toggle.className = "ui-panel-toggle";
     toggle.setAttribute("aria-controls", body.id);
-    toggle.innerHTML = `<span>${title}</span><span class="ui-panel-chevron" aria-hidden="true">⌃</span>`;
-    // Let the native button handle Space/Enter without sending a brake/jump command.
-    for (const event of ["keydown", "keyup"] as const) {
-      toggle.addEventListener(event, e => {
-        if (e.code === "Space" || e.code === "Enter") e.stopPropagation();
-      });
-    }
+    toggle.innerHTML = `<span>${glyph(icons[id])}${title}</span><span class="ui-panel-chevron" aria-hidden="true">${glyph("m6 14 6-6 6 6")}</span>`;
     toggle.addEventListener("click", () => this.expand(panel, panel.dataset.collapsed === "true"));
     panel.append(toggle, body);
     dock.append(panel);

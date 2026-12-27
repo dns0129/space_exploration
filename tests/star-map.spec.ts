@@ -6,6 +6,11 @@ test("星图逐层探索、真实卫星、2D/3D 和近观往返", async ({ page 
   test.setTimeout(180_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const errors: string[] = [];
+  const earthRequests: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.includes("/textures/") && path.includes("/earth-")) earthRequests.push(path);
+  });
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/");
   await expect(page.locator("#star-map")).toBeVisible();
@@ -14,6 +19,8 @@ test("星图逐层探索、真实卫星、2D/3D 和近观往返", async ({ page 
   const canvas = page.locator("#canvas-host canvas");
   await expect(canvas).toHaveAttribute("data-render-mode", "star-map");
   await expect(page.locator('#star-map-labels [data-loading="true"]')).toHaveCount(0, { timeout: 60000 });
+  expect(earthRequests.sort()).toEqual(["/textures/low/earth-clouds-4k.jpg", "/textures/low/earth-day.jpg"]);
+  await expect(page.locator('#star-map-labels [data-loading="error"]')).toHaveCount(0);
   expect(await page.locator("#star-map-labels .map-node:visible").count()).toBe(10);
   await page.screenshot({ path: `test-results/star-map/${info.project.name}-system.png` });
   // Use the projected label over the actual rendered planet, not only the catalogue.

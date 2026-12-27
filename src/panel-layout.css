@@ -1,38 +1,85 @@
-/* Panels participate in one grid, so changing their height never covers a neighbour. */
-.observatory { min-height: 0; height: 100dvh; --ui-header: 72px; }
-.observatory .header { height: var(--ui-header); padding: 0 24px; }
-.observatory .main { inset: var(--ui-header) 0 32px; }
+/* One workspace per mode. Controls sit around, never on top of, the central camera. */
+.observatory {
+  --ui-header: 62px;
+  --ui-footer: 28px;
+  --ui-accent: #96e8ff;
+  --ui-soft: #99b5ca;
+  --ui-edge: #adcfe52e;
+  --ui-surface: linear-gradient(140deg, #102030ed, #07121fed);
+  min-height: 0;
+  height: 100dvh;
+}
+.observatory .header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  height: var(--ui-header);
+  padding: 0 22px;
+  background: linear-gradient(180deg,#070e18f7,#08111add);
+  border-color: #a6d5fb20;
+}
+.observatory.flight-mode .header { inset: 0 0 auto; border-radius: 0; }
+.header .brand { justify-self: start; font-size: 18px; gap: 10px; }
+.header .brand > svg { color: var(--ui-accent); }
+.header .brand b { font-size: 9px; letter-spacing: 2.8px; margin: 1px 0 0; color: #98bbd1; }
+.header .main-nav { position: static; transform: none; gap: 22px; margin: 0; height: 100%; }
+.header .main-nav button {
+  color: #91a6bc;
+  font-size: 14px;
+  padding: 0 10px;
+  border-radius: 0;
+  letter-spacing: .4px;
+}
+.header .main-nav button.nav-active { color: #e3faff; border-color: var(--ui-accent); background: linear-gradient(transparent 56%, #87deff14); }
+.header .main-nav button:hover:not(:disabled) { color: #fcffff; }
+.header .header-tools { justify-self: end; gap: 8px; }
+.header .connection { padding: 0 7px; }
+.header .icon-button { color: #b9cfdf; border-color: #98cbe229; background: #0d19237a; }
+.header .icon-button[aria-pressed="true"] { background: #234759; border-color: #80e5fb77; color: var(--ui-accent); }
+.observatory:not(.flight-mode) #focus-hud { display: none; }
+.observatory .main { inset: var(--ui-header) 0 var(--ui-footer); }
 .observatory .space-stage { inset: 0; }
-.observatory .footer { height: 32px; }
+.observatory .footer { height: var(--ui-footer); padding: 0 20px; font-size: 10px; color: #829ab0; }
 .observatory.flight-mode .main { inset: 0; }
-.observatory.flight-mode .header { top: 0; left: 0; right: 0; border-radius: 0; }
+
 .ui-workspace {
   position: absolute;
   inset: 12px 16px;
   z-index: 4;
   display: grid;
-  grid-template-columns: clamp(210px, 20vw, 264px) minmax(0, 1fr) clamp(210px, 21vw, 280px);
+  grid-template-columns: clamp(216px, 18vw, 272px) minmax(0, 1fr) clamp(226px, 19vw, 284px);
   grid-template-rows: minmax(0, 1fr) auto;
-  gap: 12px 20px;
+  gap: 12px;
   pointer-events: none;
 }
 .ui-workspace-flight { top: calc(var(--ui-header) + 12px); }
-.flight-mode .ui-workspace-observe { display: none; }
-.ui-dock { min-width: 0; min-height: 0; pointer-events: none; }
+.flight-mode .ui-workspace-observe, .observatory.photo-mode .ui-workspace { display: none !important; }
+.ui-dock {
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+  scrollbar-width: thin;
+  scrollbar-color: #84b4d16b transparent;
+  overscroll-behavior: contain;
+}
 .ui-dock-left, .ui-dock-right {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #507382 #09131d;
-  overscroll-behavior: contain;
-  padding: 2px;
+  overflow-anchor: none;
 }
 .ui-dock-left { grid-column: 1; grid-row: 1; }
 .ui-dock-right { grid-column: 3; grid-row: 1; }
-.ui-dock-bottom { grid-column: 1 / -1; display: grid; gap: 8px; max-height: 44dvh; overflow: auto; }
-/* Specificity replaces the former per-window screen coordinates, including short-screen rules. */
+.ui-dock-bottom {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  max-height: 44dvh;
+  overflow: auto;
+  width: min(100%, 1120px);
+  justify-self: center;
+}
+.ui-workspace-flight .ui-dock-bottom { width: min(100%, 900px); }
 .observatory .ui-workspace .ui-panel {
   position: relative !important;
   inset: auto !important;
@@ -44,198 +91,554 @@
   margin: 0;
   padding: 0 !important;
   flex: 0 0 auto;
-  border: 1px solid #a2c8dc26;
-  border-radius: 10px;
-  background: linear-gradient(145deg, #172533ed, #0b141fe8);
-  box-shadow: 0 8px 24px #0003, inset 0 1px #d1eeff0a;
-  backdrop-filter: blur(14px);
+  border: 1px solid var(--ui-edge);
+  border-radius: 9px;
+  background: var(--ui-surface);
+  box-shadow: inset 0 1px #d1eeff07;
+  /* Avoid sampling the moving WebGL canvas behind every instrument. */
+  backdrop-filter: none;
   overflow: clip;
-  color: #bfd6e3;
+  color: #c9deec;
   pointer-events: auto !important;
   visibility: visible;
   transform: none;
+  font-variant-numeric: tabular-nums;
 }
 .observatory .ui-workspace .ui-panel:not([hidden]) { display: block; }
 .observatory .ui-workspace .ui-panel-toggle {
   display: flex;
   width: 100%;
-  min-height: 36px;
+  min-height: 32px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px;
   border: 0;
   border-radius: 0;
-  border-bottom: 1px solid #a2c8dc15;
-  padding: 8px 12px;
-  background: #91c6ed06;
-  color: #c2ddeb;
-  font-size: 11px;
-  letter-spacing: 1px;
+  border-bottom: 1px solid #99c5de19;
+  padding: 5px 10px;
+  background: linear-gradient(100deg, #86d3fd0c, #86d3fd04);
+  box-shadow: none;
+  color: #c3dfef;
+  font-size: 12px;
+  letter-spacing: .9px;
   text-align: left;
   cursor: pointer;
-  transition: background .2s, color .2s;
+  transition: background-color .2s, color .2s;
 }
-.observatory .ui-panel-toggle:hover { background: #8cc9ea14; color: #fff; }
-.observatory .ui-panel-toggle:focus-visible { outline-offset: -3px; }
-.ui-panel-chevron { font-size: 17px; line-height: 16px; color: #80b4cb; transition: transform .26s ease; }
+.ui-panel-toggle > span { display: inline-flex; align-items: center; gap: 8px; }
+.ui-panel-toggle svg { width: 16px; height: 16px; color: var(--ui-accent); }
+.ui-panel-toggle .ui-panel-chevron svg { color: #91b6ce; }
+.observatory .ui-workspace .ui-panel-toggle:hover { background-color: #8cc9ea12; color: #fff; }
+.observatory .ui-workspace :is(button,select,summary):focus-visible { outline-offset: -2px; }
+.ui-panel-chevron { transition: transform .26s ease; }
 .ui-panel[data-collapsed="true"] .ui-panel-chevron { transform: rotate(180deg); }
-.ui-panel-body { display: grid; grid-template-rows: 1fr; opacity: 1; visibility: visible; transition: grid-template-rows .28s ease, opacity .2s ease, visibility 0s; }
-.observatory .ui-panel > .ui-panel-body { display: grid; }
+.ui-panel-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition: grid-template-rows .28s ease, opacity .2s ease, visibility 0s;
+}
+.observatory .ui-panel > .ui-panel-body,
 .observatory #flight-ui .ui-panel > .ui-panel-body { display: grid; padding: 0; gap: 0; border: 0; }
-.ui-panel[data-collapsed="true"] > .ui-panel-body { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .28s ease, opacity .2s ease, visibility 0s .28s; }
-.ui-panel-inner { min-height: 0; overflow: hidden; }
+.ui-panel[data-collapsed="true"] > .ui-panel-body {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows .28s ease, opacity .2s ease, visibility 0s .28s;
+}
+.ui-panel-inner { min-height: 0; overflow: hidden; transition: padding .28s ease; }
 .ui-panel-inner > :first-child { margin-top: 0; }
 .ui-panel-inner > :last-child { margin-bottom: 0; }
-.ui-dock-left .ui-panel-inner, .ui-dock-right .ui-panel-inner { padding: 12px; }
-/* Keep padding inside the animated track so a closed panel occupies just its header. */
+.ui-dock-left .ui-panel-inner, .ui-dock-right .ui-panel-inner { padding: 10px 12px; }
 .ui-dock-left .ui-panel-body, .ui-dock-right .ui-panel-body { overflow: hidden; }
-.ui-panel[data-collapsed="true"] .ui-panel-inner { padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden; transition: padding .28s ease; }
-.ui-panel-inner { transition: padding .28s ease; }
+.ui-panel[data-collapsed="true"] .ui-panel-inner { padding-top: 0 !important; padding-bottom: 0 !important; overflow: hidden; }
+
+/* The rail can be swiped or paged with the two buttons in its heading. */
 .planet-rail .ui-panel-inner {
+  position: relative;
   display: flex;
   gap: 4px;
   overflow-x: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding: 8px !important;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 6px !important;
 }
-.planet-rail .rail-label, .planet-rail .rail-progress, .planet-rail .planet-order { display: none; }
-.observatory .planet-rail .planet-item { flex: 0 0 46px; width: 46px; height: 48px; padding: 4px 0; gap: 5px; }
-.observatory .planet-rail .planet-name { display: block; font-size: 8px; line-height: 12px; }
-.observatory .planet-rail .planet-dot { width: 16px; height: 16px; }
-.destination-selectors .ui-panel-inner { display: grid; gap: 10px; }
-.destination-selectors label { position: static; display: grid; gap: 6px; min-width: 0; font-size: 10px; }
-.observatory .destination-selectors select { width: 100%; max-width: none; min-width: 0; padding: 7px 8px; font-size: 11px; }
-.observatory .planet-info h1 { margin: 12px 0; font-size: 34px; letter-spacing: 3px; }
-.observatory .planet-info h1 span { margin-top: 8px; font-size: 10px; letter-spacing: 3px; }
+.planet-rail .rail-label, .planet-rail .rail-progress, .planet-rail .planet-order,
+.planet-rail[data-collapsed="true"] .rail-stepper { display: none; }
+.rail-stepper { display: flex; align-items: center; gap: 2px; position: absolute; right: 34px; top: 1px; }
+.observatory .planet-rail .rail-stepper button {
+  display: grid; place-items: center; background: transparent; color: #d1e7f4;
+  border: 0; box-shadow: none; width: 30px; height: 28px; padding: 0;
+}
+.planet-rail .rail-stepper button:disabled { opacity: .28; }
+.planet-rail .rail-stepper button:hover:not(:disabled) { background: #90d7fa1c; }
+.planet-rail .rail-stepper svg { width: 16px; height: 16px; }
+.observatory .planet-rail .planet-item {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 45px;
+  height: 50px;
+  padding: 4px 7px;
+  gap: 5px;
+  color: #b1c5d4;
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid transparent;
+}
+.observatory .planet-rail .planet-item:hover:not(:disabled) { background: #8cc9ea10; }
+.observatory .planet-rail .planet-item.active {
+  background: #75cefa19;
+  border-color: #91def850;
+  color: #ccf6ff;
+}
+.planet-rail .planet-item.active::before { inset: auto auto -1px 50%; width: 16px; height: 2px; border-radius: 2px; transform: translateX(-50%); background: var(--ui-accent); }
+.observatory .planet-rail .planet-name { display: block; font-size: 11px; line-height: 14px; white-space: nowrap; letter-spacing: 0; }
+.observatory .planet-rail .planet-dot { width: 18px; height: 18px; }
+.planet-rail .planet-dot.earth, .planet-rail .planet-item.active .planet-dot.earth {
+  background: radial-gradient(ellipse at 38% 34%, #e1ffffaa, transparent 35%), radial-gradient(ellipse at 36% 42%, #78ab89 19%, transparent 21%), radial-gradient(circle at 40% 34%, #5dbce5, #155395 60%, #06162b 90%);
+}
+.planet-dot.jupiter { background: radial-gradient(circle at 40% 33%, transparent 25%, #2d1607bb 95%), linear-gradient(173deg,#c9ac83 22%,#efe5cc 27% 37%,#bb8959 43% 51%,#f8e6c0 55% 65%,#996550 75%); }
+.planet-dot.gargantua { position: relative; background: radial-gradient(circle, #050302 40%, #ffdfb0 46%, #ed955f 53%, #d18f4e38 65%, transparent 70%); }
+.planet-dot.gargantua::before { content: ""; position: absolute; inset: 43% -18%; border-radius: 50%; background: #ffe1a1; box-shadow: 0 0 5px #f8a653; transform: rotate(-12deg); }
+.planet-dot.miller { background: radial-gradient(circle at 25% 18%, #fff, #69d3d8 26%, #327ca4 48%, #122542 86%); }
+.planet-dot.mann { background: radial-gradient(circle at 28% 20%, #fff, #cde7f7 25%, #83a6be 50%, #1c384f 83%); }
+.planet-dot.edmunds { background: radial-gradient(circle at 26% 22%, #ffe7b7, #d89666 28%, #98553c 54%, #35212c 88%); }
+.destination-selectors .ui-panel-inner { display: grid; gap: 6px; }
+.destination-selectors label { position: static; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 10px; min-width: 0; font-size: 11px; color: var(--ui-soft); }
+.observatory .destination-selectors select, .observatory .control-panel select {
+  width: 100%; max-width: none; min-width: 0; padding: 6px 8px; min-height: 34px;
+  border: 1px solid var(--ui-edge); background: #071320b8; border-radius: 5px;
+  font-size: 12px; color: #def3fb;
+}
+
+/* Observation */
+.observatory .planet-info h1 { margin: 12px 0; font-size: clamp(25px,2.3vw,37px); letter-spacing: 2.5px; line-height: 1.25; text-wrap: balance; }
+.observatory .planet-info h1 span { margin-top: 5px; font-size: 10px; letter-spacing: 2.5px; }
 .planet-info .planet-tags { margin-top: 12px; flex-wrap: wrap; }
-.planet-info .description { margin: 14px 0; font-size: 11px; line-height: 1.8; }
+.planet-info .planet-tags span { font-size: 11px; }
+.planet-info .eyebrow { font-size: 11px; color: var(--ui-accent); }
+.planet-info .description { margin: 14px 0; font-size: 13px; line-height: 1.75; color: #aec5d6; }
 .planet-info .facts { margin: 14px 0; }
-.planet-info .facts > div { padding: 9px 0; gap: 8px; }
-.planet-info .facts dt { font-size: 10px; }
-.planet-info .facts dd { font-size: 16px; }
-.planet-info .primary-button { width: 100%; padding: 12px 8px; font-size: 11px; }
-.planet-info .milestone { margin-top: 14px; font-size: 8px; }
+.planet-info .facts > div { padding: 8px 0; gap: 8px; }
+.planet-info .facts dt { font-size: 11px; flex-shrink: 0; color: var(--ui-soft); }
+.planet-info .facts dd { font-size: 16px; letter-spacing: .4px; text-align: right; }
+.planet-info .facts small { font-size: 10px; color: #a6bfd3; }
+.planet-info .primary-button { width: 100%; padding: 12px 8px; font-size: 13px; border-radius: 6px; background: var(--ui-accent); }
+.planet-info .milestone { margin-top: 12px; font-size: 9px; }
 .viewport-tools .ui-panel-inner { display: flex; justify-content: space-between; align-items: center; }
-.altitude .ui-panel-inner { display: grid; gap: 8px; }
-.altitude .altitude-line { display: none; }
-.surface-placement-tools { flex-wrap: wrap; gap: 8px; }
+.viewport-tools .icon-button { width: 21%; height: 34px; border: 1px solid #90c2dd25; color: #c7dfef; }
+.viewport-tools .tool-divider, .altitude .ui-panel-inner > span { display: none; }
+.observatory .altitude .ui-panel-inner { text-align: left; }
+.altitude #altitude { font-size: 20px; color: #e9faff; font-variant-numeric: tabular-nums; }
+.altitude #altitude small { color: var(--ui-soft); }
+.surface-placement-tools { flex-wrap: wrap; gap: 6px; }
 .surface-placement .control-label { display: none; }
-.surface-placement-tools button { flex: 1; white-space: nowrap; padding: 10px 6px; font-size: 10px; }
-.observatory .control-panel .ui-panel-inner { display: grid; grid-template-columns: 1.2fr 1.2fr 1fr .65fr; gap: 20px; padding: 14px; }
+.surface-placement-tools button {
+  justify-content: center; flex: 1; white-space: nowrap; padding: 10px 5px;
+  font-size: 12px; letter-spacing: .2px; color: #d4eff9; background: #16405894;
+  border-color: #79dbfa44; border-radius: 6px;
+}
+.surface-placement-tools button[aria-pressed="true"] { background: var(--ui-accent); color: #07131c; }
+.surface-placement-tools button:disabled { opacity: .55; }
+.surface-placement p { font-size: 11px; line-height: 1.6; color: var(--ui-soft); }
+#placement-hint { flex-wrap: wrap; line-height: 1.55; gap: 5px; }
+#cancel-placement { white-space: nowrap; min-height: 32px; padding: 4px 8px; font-size: 12px; border: 1px solid #97ddf84a; border-radius: 4px; }
+.observatory .control-panel .ui-panel-inner {
+  display: grid;
+  grid-template-columns: 1.35fr 1.2fr .7fr .55fr;
+  align-items: end;
+  gap: clamp(14px, 2.6vw, 46px);
+  padding: 9px 16px 12px;
+}
 .control-panel .control-group { border: 0; padding: 0; }
-.control-panel .control-label { margin-bottom: 10px; }
+.control-panel .control-label { margin-bottom: 5px; font-size: 11px; color: #b4cede; }
+.control-panel .control-label small { font-size: 9px; color: #82a6bc; }
 .control-panel .segmented { width: 100%; }
-.control-panel .segmented button { flex: 1; padding: 8px 4px; font-size: 11px; }
-.control-panel .layer-switches { gap: 12px; }
+.control-panel .segmented button { flex: 1; padding: 8px 4px; font-size: 12px; justify-content: center; color: #aac0d3; }
+.control-panel .segmented button.selected { color: var(--ui-accent); background: #4bb1dc22; box-shadow: inset 0 0 0 1px #76d8ff3b; }
+.control-panel .layer-switches { gap: 8px; justify-content: space-between; }
+.control-panel .switch { font-size: 12px; color: #bed3df; min-height: 34px; gap: 6px; }
+.control-panel .switch[aria-checked="true"] i { background: #55bce454; border-color: #7de4ff88; }
+.control-panel .switch[aria-checked="true"] i::after { background: var(--ui-accent); }
 .control-panel .speed-label { display: none; }
+.control-panel .rotation-controls .icon-button { flex-shrink: 0; }
+.observatory .control-panel select { height: 38px; }
 .observatory .mobile-settings { display: none; }
-.observatory .interaction-hint { left: 50%; bottom: auto; top: 14px; transform: translateX(-50%); font-size: 9px; white-space: nowrap; }
+.observatory .interaction-hint { left: 50%; bottom: auto; transform: translateX(-50%); font-size: 11px; white-space: nowrap; color: #bed5e4; text-shadow: 0 1px 5px #000; }
 .observatory .top-coordinate, .observatory .earth-caption, .observatory .sun-label, .observatory .reticle { display: none; }
-.flight-toolbar .ui-panel-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+/* Flight */
+.ui-workspace-flight .flight-navigation { order: -2; }
+.ui-workspace-flight .walking-panel { order: -1; }
+.ui-workspace-flight :is(.walking-panel,.station-map) { --ui-accent: #9ce9d6; }
+.observatory .flight-navigation #flight-navigation-summary { background: transparent; }
+.observatory .flight-navigation small { color: var(--ui-soft); }
+.observatory .flight-navigation strong { color: #e4f8ff; font-size: 21px; font-weight: 400; letter-spacing: .3px; }
+.observatory .flight-ui :is(button, select) {
+  font-size: 12px;
+  padding: 7px 6px;
+  min-height: 34px;
+  color: #c9e0ef;
+  border-radius: 6px;
+  border: 1px solid var(--ui-edge);
+  background: #172b3bca;
+  box-shadow: none;
+}
+.observatory .flight-ui button:hover:not(:disabled) { border-color: #80cef874; color: #e8f5ff; }
+.observatory .flight-ui button.held { color: #051115; background: var(--ui-accent); border-color: #caf7ff; }
+.observatory .flight-ui #flight-land, .observatory .flight-ui #flight-exit {
+  width: 100%; padding: 9px 4px; border-color: #83d8ef88; color: #d6f5ff; background: #184761d9;
+  font-size: 13px; font-weight: 500;
+}
+.observatory .flight-ui #flight-land { margin-top: 8px; }
+.observatory .flight-ui #flight-land:hover:not(:disabled) { background: #225977; }
+.observatory #flight-ui[data-exploration="walking"] #flight-land {
+  background: #145143; border-color: #8cdbbc82; color: #d6fff1;
+  font-variant-numeric: tabular-nums;
+}
+.observatory #flight-ui[data-exploration="walking"] #flight-land:not(:disabled):hover { background: #1a6854; }
+.observatory #flight-ui[data-exploration="walking"] #flight-land:disabled {
+  background: #122938ee; border-color: #829cb944; opacity: 1; color: #bed5e6;
+}
+.observatory .flight-ui #flight-exit { background: #145143; border-color: #8cdbbc82; color: #d6fff1; }
+.observatory .flight-ui #flight-exit:hover:not(:disabled) { background: #1a6854; }
+.observatory .flight-ui #flight-exit kbd { color: #ccffed; }
+.flight-toolbar .ui-panel-inner { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px; }
 .flight-toolbar button, .flight-toolbar select { min-width: 0; width: 100%; }
-.flight-toolbar #starship-helm { grid-column: 1 / -1; }
-.ui-workspace-flight .ui-dock-left, .ui-workspace-flight .ui-dock-right { gap: 6px; }
-.observatory .flight-title h2 { margin: 0; font-size: 14px; letter-spacing: 2px; }
-.flight-title #flight-status, .flight-title #flight-system { display: block; margin-top: 6px; font-size: 10px; }
-.observatory #flight-navigation { max-height: none; overflow: visible; }
-.observatory #flight-navigation-summary { position: static; padding: 0; background: transparent; }
-.observatory .flight-navigation #flight-land { margin-top: 10px; width: 100%; }
-.observatory .flight-navigation .flight-navigation-body { padding-top: 8px; }
-.observatory .walking-panel .ui-panel-inner, .observatory .flight-surface .ui-panel-inner, .station-map .ui-panel-inner { display: grid; gap: 8px; }
-.observatory .walking-telemetry { grid-template-columns: 1fr 1fr; gap: 8px; }
+.flight-toolbar #starship-helm { order: -2; grid-column: 1 / -1; }
+.ui-workspace:not(.ui-compact) .flight-toolbar #flight-camera { order: -1; grid-column: 1 / -1; }
+.flight-toolbar :is([data-open-graphics], #flight-quality) { order: 1; }
+.flight-toolbar #flight-pause[aria-pressed="true"] { border-color: #ffc38580; background: #624329aa; color: #ffe3c0; }
+.observatory .flight-title h2, .ui-panel:is(.flight-title,.warp-engine,.flight-surface,.walking-panel) .eyebrow { display: none; }
+.flight-title #flight-status, .flight-title #flight-system { display: block; margin-top: 4px; font-size: 12px; color: #c8dfef; }
+.flight-title #flight-status { color: var(--ui-accent); }
+.warp-engine .ui-panel-inner, .walking-panel .ui-panel-inner, .flight-surface .ui-panel-inner, .station-map .ui-panel-inner { display: grid; gap: 6px; }
+.warp-engine .ui-panel-inner :is(strong, small) { margin: 0; }
+.warp-engine #warp-label { font-size: 16px; font-weight: 400; color: #d1edfa; }
+.warp-engine #warp-hint, .flight-surface .ui-panel-inner small { font-size: 11px; line-height: 1.5; color: var(--ui-soft); }
+#flight-surface-state { font-size: 13px; color: #dbf3ff; font-weight: 500; }
+#flight-surface-altitude { font-size: 17px; font-weight: 500; }
+#flight-surface[data-phase="descending"], #flight-surface[data-phase="ascending"] { --ui-accent: #ffd89d; }
+#flight-surface[data-phase="descending"] #flight-surface-state, #flight-surface[data-phase="ascending"] #flight-surface-state { color: var(--ui-accent); }
+.observatory .walking-telemetry { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .observatory .walking-telemetry > div:last-child { grid-column: 1 / -1; }
-.walking-panel .ui-panel-inner > strong { font-size: 14px; }
-.observatory .walking-panel .eyebrow { font-size: 8px; }
-.station-map svg { max-height: 150px; }
-.flight-instruments .ui-panel-inner { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; padding: 12px 16px; }
-.observatory .flight-instruments > div { display: grid; border: 0; padding: 0; gap: 0; }
-.flight-instruments .ui-panel-inner > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.observatory .flight-instruments strong { font-size: 22px; }
-.observatory .flight-instruments .flight-save-info strong { font-size: 13px; line-height: 25px; }
-.flight-key-guide .ui-panel-inner { padding: 10px; text-align: center; }
-.observatory .ui-workspace .flight-touch { display: none !important; }
-.observatory .ui-workspace .flight-touch .ui-panel-inner { display: flex; justify-content: space-between; align-items: end; padding: 8px 12px; }
-.observatory .flight-touch button { width: 40px; height: 36px; padding: 2px; touch-action: none; user-select: none; -webkit-user-select: none; }
-.observatory .flight-thrust-pad, .observatory .flight-steer-pad { display: grid; grid-template-columns: repeat(3, 40px); gap: 4px; }
-.observatory .ui-workspace-flight .ui-dock-bottom .flight-touch { order: -1; }
-.observatory .ui-workspace .flight-key-guide { display: none !important; }
-.flight-mode .ui-workspace .planet-rail, .flight-mode .ui-workspace .destination-selectors { visibility: visible; }
-.observatory #flight-ui[data-exploration="station"] .flight-propulsion,
-.observatory #flight-ui[data-exploration="station"] .destination-selectors { display: none; }
+.walking-panel .ui-panel-inner > strong { color: #c8f7ea; font-size: 15px; font-weight: 500; }
+.walking-telemetry span, .walking-panel #walking-hint { font-size: 11px; color: #a1c8c8; line-height: 1.6; }
+.walking-telemetry b { font-size: 15px; }
+.walking-panel #flight-exit { grid-row: 2; }
+.station-map svg { max-height: 145px; }
+.observatory #flight-ui[data-mode="walking"] .ui-workspace :is(.flight-propulsion,.planet-rail,.destination-selectors,#flight-assist) { display: none; }
+.observatory #flight-ui[data-mode="walking"] .ui-workspace:not(.ui-compact) .flight-toolbar #flight-pause { grid-column: 1 / -1; }
+.observatory #flight-ui[data-exploration="station"] :is(.flight-propulsion,.destination-selectors) { display: none; }
 .observatory #flight-ui[data-exploration="station"] .station-map:not([hidden]) { display: block; }
-.observatory.photo-mode .ui-workspace { display: none !important; }
-@media (pointer: coarse) {
+.flight-mode .ui-workspace .planet-rail, .flight-mode .ui-workspace .destination-selectors { visibility: visible; }
+.observatory .flight-marker span {
+  font-size: 12px; padding: 3px 9px; color: #d6fdf9; border-radius: 4px;
+  background: #04131dcc; border: 1px solid #9edee344; letter-spacing: .5px;
+}
+.observatory .flight-marker.label-above span { top: auto; bottom: calc(100% + 12px); }
+.observatory .flight-marker.offscreen span {
+  max-width: 112px; overflow: hidden; text-overflow: ellipsis;
+}
+.observatory .flight-marker.return-available span { color: #b8ffe1; border-color: #81edc47a; background: #092820df; }
+.observatory .flight-marker.return-available { opacity: 1; }
+.observatory .flight-marker.return-available.offscreen i { background: #9ef1c9; }
+.observatory #flight-ui[data-landed="true"][data-exploration="ship"] .flight-crosshair { display: none; }
+.observatory #flight-marker[hidden] { display: none; }
+.flight-marker i { box-shadow: inset 0 0 2px #07131b80, 0 0 3px #07131b66; }
+.flight-crosshair { opacity: .85; box-shadow: 0 0 3px #05132175; }
+.flight-crosshair::before, .flight-crosshair::after { box-shadow: 0 0 2px #0b172bc0; }
+.flight-key-guide .ui-panel-inner { padding: 10px; text-align: center; font-size: 11px; line-height: 2; }
+.observatory .ui-workspace .flight-key-guide { display: none !important; }
+
+/* Keep numeric readouts aligned when units and engine modes change. */
+.ui-dock-bottom .flight-instruments { gap: 0; }
+.flight-instruments .instrument-en { font-style: normal; }
+.flight-instruments .ui-panel-inner {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr .82fr 1fr;
+  gap: 14px;
+  padding: 8px 16px 10px;
+}
+.flight-instruments .ui-panel-inner > div {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: auto 28px auto;
+  align-items: baseline;
+  gap: 3px 5px;
+}
+.flight-instruments .ui-panel-inner > div:not(:first-child) { border-left: 1px solid #8ec9e126; padding-left: 14px; }
+.flight-instruments .ui-panel-inner > div:first-child { grid-template-columns: auto auto 1fr; }
+#flight-speed-label { grid-column: 1 / -1; }
+#flight-speed { grid-column: 1; grid-row: 2; }
+#flight-speed-unit { grid-column: 2 / -1; grid-row: 2; }
+#flight-engine { grid-column: 1; }
+#flight-engine-range { grid-column: 2 / -1; }
+.observatory .flight-instruments .ui-panel-inner span, .observatory .flight-instruments small { font-size: 11px; color: var(--ui-soft); letter-spacing: .35px; }
+.observatory .flight-instruments strong { font-size: 21px; font-weight: 400; color: #e0f6ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.observatory .flight-instruments .flight-save-info strong { font-size: 14px; line-height: 27px; }
+.observatory .flight-instruments #flight-speed { color: var(--ui-accent); }
+.observatory #flight-ui[data-mode="walking"] #flight-engine { grid-column: 1 / -1; }
+.observatory #flight-ui[data-mode="walking"] #flight-engine-range { display: none; }
+.observatory #flight-ui[data-exploration="station"] .flight-instruments .ui-panel-inner { grid-template-columns: 1fr 1fr 1fr; }
+
+/* Touch pads leave the middle clear for mouse and touch camera drags. */
+.observatory .ui-workspace .flight-touch {
+  --pad-key: clamp(40px, 10.4vw, 48px);
+  display: none !important; order: -1;
+  background: transparent; border-color: transparent;
+  box-shadow: none; pointer-events: none !important;
+}
+.observatory .ui-workspace .flight-touch .ui-panel-toggle {
+  width: auto; margin: 0 0 0 4px; border-radius: 16px; background: #0a1a28e6; pointer-events: auto;
+  border: 1px solid var(--ui-edge); padding-inline: 12px; gap: 8px; height: 32px;
+}
+.observatory .ui-workspace .flight-touch .ui-panel-inner { display: flex; justify-content: space-between; align-items: end; padding: 4px; }
+.observatory .flight-thrust-pad, .observatory .flight-steer-pad { display: grid; grid-template-columns: repeat(3, var(--pad-key)); gap: 5px; }
+.observatory .flight-touch button[data-flight-input] {
+  width: var(--pad-key);
+  height: calc(var(--pad-key) - 2px);
+  font-size: 12px;
+  padding: 2px;
+  color: #def6ff;
+  background: #0b1e2deb;
+  border: 1px solid #aadffc55;
+  border-radius: 11px;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.observatory .flight-touch button[data-flight-input^="Arrow"] { font-size: 18px; }
+.observatory .flight-touch :is([data-flight-input="KeyW"],[data-flight-input="ShiftLeft"]) { background: #164961ee; border-color: #8de0f683; }
+.observatory .flight-touch button[data-flight-input="Space"] { background: #4b3429ee; border-color: #f6b37e7c; color: #ffe4c4; }
+.observatory .flight-touch button[data-flight-input].held { background: var(--ui-accent); color: #081224; border-color: #ddfaff; }
+
+/* Compact flight keeps actions needed to land, board, pause and abort. */
+.observatory .ui-compact .ui-panel:is(.planet-rail,.destination-selectors,.flight-propulsion,.flight-title,.station-map,.flight-surface,.flight-key-guide),
+.observatory .ui-compact .warp-engine:has(#warp-cancel[hidden]),
+.observatory .ui-compact .walking-panel:has(#flight-exit[hidden]) { display: none !important; }
+.observatory .ui-compact .ui-panel:is(.flight-navigation,.flight-toolbar,.walking-panel,.warp-engine) { border: 0; box-shadow: none; background: transparent; }
+.ui-compact :is(.flight-navigation,.flight-toolbar,.walking-panel,.warp-engine) .ui-panel-inner { padding: 0; }
+.observatory .ui-compact :is(.flight-navigation,.flight-toolbar,.walking-panel,.warp-engine) .ui-panel-toggle,
+.ui-compact .walking-panel .ui-panel-inner > :not(#flight-exit),
+.ui-compact .warp-engine .ui-panel-inner > :not(#warp-cancel),
+.ui-compact #flight-navigation,
+.ui-compact .flight-toolbar .ui-panel-inner > :not(#flight-camera,#flight-pause,#starship-helm) { display: none; }
+.observatory #flight-ui .ui-compact #flight-land { margin: 0; }
+.ui-compact .ui-dock-left, .ui-compact .ui-dock-right { align-self: start; }
+.ui-compact .ui-dock-left { max-width: 162px; }
+.ui-compact .ui-dock-right { width: 100%; max-width: 240px; justify-self: end; }
+.observatory .ui-compact .flight-toolbar .ui-panel-inner > button { background: #0c1d2bee; }
+
+/* Put the disclosure control beside the instruments, preserving vertical room for a landed ship or walker. */
+@media (min-width: 801px) {
+  .observatory .ui-dock-bottom :is(.flight-instruments,.control-panel).ui-panel:not([hidden]) {
+    display: grid;
+    grid-template-columns: 114px minmax(0,1fr);
+  }
+  .observatory .ui-dock-bottom :is(.flight-instruments,.control-panel) .ui-panel-toggle {
+    padding: 4px 9px; border: 0; border-right: 1px solid #94c8df26;
+  }
+  .observatory .ui-dock-bottom :is(.flight-instruments,.control-panel) .ui-panel-toggle > span { gap: 5px; }
+}
+@media (pointer: coarse), (any-pointer: coarse) {
   .observatory .ui-workspace .flight-touch { display: block !important; }
+  .ui-workspace-flight .ui-dock-bottom { width: 100%; }
 }
-@media (min-width: 1100px) and (min-height: 800px) and (pointer: fine) {
-  .observatory .ui-workspace .flight-key-guide { display: block !important; }
+@media (min-width: 1001px) {
+  .header #focus-hud { width: auto; padding: 0 10px; gap: 6px; font-size: 12px; }
+  .header #focus-hud::after { content: "精简"; }
+  .header #focus-hud[aria-pressed="true"]::after { content: "展开"; }
 }
-@media (max-width: 1000px) {
+@media (min-width: 1100px) and (min-height: 810px) and (pointer: fine) {
+  .observatory .ui-workspace:not(.ui-compact) .flight-key-guide { display: block !important; }
+}
+@media (max-width: 1000px), (max-height: 760px) {
   .header-tools .connection { display: none; }
-  .main-nav { margin-left: 0; gap: 24px; }
-  .ui-workspace { grid-template-columns: 210px minmax(0, 1fr) 220px; gap: 10px 12px; }
+  .observatory { --ui-header: 56px; --ui-footer: 24px; }
+  .ui-workspace { inset: 8px 10px; gap: 8px; }
+  .ui-workspace-flight { top: calc(var(--ui-header) + 8px); }
+  .ui-dock-left, .ui-dock-right { gap: 6px; }
+  .ui-dock-left .ui-panel-inner, .ui-dock-right .ui-panel-inner { padding: 8px; }
+  .observatory .control-panel .ui-panel-inner { gap: 8px; padding: 8px 10px; }
   .control-panel .control-label small { display: none; }
-  .observatory .control-panel .ui-panel-inner { gap: 12px; }
+  .control-panel .switch { font-size: 11px; gap: 4px; }
+  .observatory .planet-info .description { font-size: 12px; margin: 10px 0; }
+  .planet-info .facts { margin: 10px 0; }
+  .planet-info .facts > div { padding: 6px 0; }
+  .observatory .planet-info .facts dd { font-size: 14px; }
+  .planet-info .milestone { display: none; }
+  .flight-instruments .ui-panel-inner { gap: 10px; padding: 6px 12px; }
+  .observatory .flight-ui :is(button,select) { font-size: 11px; }
+  .flight-toolbar kbd { display: none; }
+  .ui-workspace-flight .flight-title #flight-system { margin-top: 0; }
+  .ui-workspace-flight .flight-title :is(#flight-system,#flight-status) { font-size: 11px; }
+  .ui-workspace-flight .flight-surface .ui-panel-inner { gap: 4px; }
+  .ui-workspace-flight .flight-surface .ui-panel-inner small { line-height: 1.35; }
+  .ui-workspace-flight .flight-instruments .ui-panel-inner { padding-block: 5px; }
 }
 @media (max-width: 800px) {
-  .observatory { --ui-header: 64px; }
-  .observatory .header { padding: 0 12px; }
-  .header-tools { gap: 4px; }
-  .header .brand { gap: 4px; letter-spacing: 1px; }
-  .header .brand > svg { width: 24px; height: 24px; }
-  .header .brand span { font-size: 12px; }
-  .main-nav { position: static; transform: none; height: 100%; gap: 12px; }
-  .main-nav button { font-size: 10px; }
-  .header .icon-button { width: 30px; height: 32px; }
-  .ui-workspace { inset: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 12px; row-gap: 8px; }
-  .ui-workspace-flight { top: calc(var(--ui-header) + 8px); }
-  .ui-dock-right { grid-column: 2; }
-  .ui-dock-left, .ui-dock-right { gap: 8px; max-height: 38dvh; }
-  .ui-dock-bottom { max-height: 46dvh; gap: 6px; }
-  .observatory .ui-workspace .ui-panel-toggle { min-height: 32px; padding: 7px 9px; font-size: 10px; letter-spacing: .5px; }
-  .ui-dock-left .ui-panel-inner, .ui-dock-right .ui-panel-inner { padding: 9px; }
-  .ui-workspace-flight .ui-dock-left, .ui-workspace-flight .ui-dock-right { max-height: min(38dvh, calc(50dvh - var(--ui-header) - 24px)); }
-  .observatory .flight-ui button, .observatory .flight-ui select { padding: 8px 5px; font-size: 9px; }
-  .observatory .destination-selectors select { padding: 7px 4px; font-size: 10px; }
-  .observatory #flight-target { font-size: 12px; }
-  .observatory #flight-distance-summary { font-size: 8px; }
-  .observatory .flight-navigation strong { font-size: 15px; }
-  .observatory .flight-propulsion-reading { flex-wrap: wrap; gap: 3px; font-size: 10px; }
-  .observatory .flight-engine-bands { gap: 2px; }
-  .observatory #flight-ui .flight-engine-bands button { padding: 5px 1px; font-size: 8px; }
-  .observatory .flight-instruments .ui-panel-inner { grid-template-columns: 1.1fr 1.1fr 1fr; gap: 8px; padding: 8px 10px; }
-  .observatory .flight-instruments strong { font-size: 16px; letter-spacing: 0; }
-  .observatory .flight-instruments small { display: block; font-size: 8px; }
-  .observatory .flight-instruments #flight-engine, .observatory .flight-instruments #flight-engine-range { display: none; }
-  .observatory .flight-instruments .flight-save-info { display: none; }
-  .observatory .ui-workspace .flight-touch { display: block !important; }
-  .observatory .ui-workspace .flight-key-guide { display: none !important; }
-  .observatory .control-panel .ui-panel-inner { grid-template-columns: 1fr 1fr; padding: 12px; gap: 14px; }
-  .observatory .control-panel .views, .observatory .control-panel .layers { grid-column: 1 / -1; }
-  .observatory .control-panel .quality select { width: 100%; }
-  .observatory .planet-info h1 { font-size: 25px; letter-spacing: 1px; }
+  .observatory { --ui-header: 52px; --ui-footer: 24px; }
+  .observatory .header { display: flex; padding: 0 10px; }
+  .header .header-tools { gap: 4px; }
+  .header .brand { gap: 4px; letter-spacing: .7px; }
+  .header .brand > svg { width: 25px; height: 25px; }
+  .header .brand span { font-size: 13px; }
+  .header .brand span b { display: none; }
+  .header .main-nav { gap: 6px; }
+  .header .main-nav button { padding: 0 4px; font-size: 12px; letter-spacing: 0; white-space: nowrap; }
+  .header .header-tools .icon-button { width: 32px; height: 34px; }
+  .header .header-tools .icon-button svg { width: 18px; height: 18px; }
+  .ui-workspace { inset: 7px; grid-template-columns: minmax(150px,25%) minmax(0,1fr) minmax(150px,25%); gap: 7px; }
+  .ui-workspace-flight { top: calc(var(--ui-header) + 7px); }
+  .ui-dock-bottom { max-height: 44dvh; gap: 5px; }
+  .observatory .ui-workspace .ui-panel-toggle { min-height: 30px; padding: 5px 7px; font-size: 11px; letter-spacing: .3px; }
+  .ui-panel-toggle > span { gap: 5px; }
+  .ui-panel-toggle svg { width: 14px; height: 14px; }
+  .ui-dock-left .ui-panel-inner, .ui-dock-right .ui-panel-inner { padding: 7px; }
+  .observatory .flight-ui :is(button, select) { font-size: 10px; padding: 6px 3px; }
+  .observatory .flight-ui :is(#flight-land,#flight-exit) { font-size: 12px; }
+  .observatory .flight-ui #flight-land { margin-top: 6px; }
+  .flight-toolbar .ui-panel-inner { gap: 4px; }
+  .observatory .flight-navigation strong { font-size: 16px; }
+  .observatory .flight-navigation small { font-size: 10px; }
+  .observatory .destination-selectors label { display: block; font-size: 0; }
+  .observatory .destination-selectors select { padding: 6px; font-size: 12px; }
+  .observatory .planet-rail .rail-stepper { right: 26px; gap: 0; }
+  .observatory .planet-rail .rail-stepper button { width: 25px; min-height: 28px; }
+  .observatory .planet-rail .planet-item { min-width: 43px; height: 46px; padding: 3px 5px; gap: 4px; }
+  .observatory .planet-rail .planet-name { font-size: 10px; }
+  .observatory .planet-info h1 { font-size: 23px; letter-spacing: 1px; margin: 7px 0; }
+  .observatory .planet-info h1 span { margin: 3px 0 0; font-size: 9px; letter-spacing: 1px; }
+  .observatory .planet-info .planet-tags { gap: 4px; margin-top: 8px; }
+  .observatory .planet-info .planet-tags span { font-size: 10px; padding: 3px 5px; }
   .observatory .planet-info .facts dd { font-size: 13px; }
-  .observatory .planet-info .description { display: block; font-size: 10px; }
-  .observatory .planet-info .eyebrow { font-size: 8px; letter-spacing: .5px; }
-  .observatory .walking-telemetry { grid-template-columns: 1fr; }
-  .observatory .walking-telemetry > div:last-child { grid-column: auto; }
-  .observatory .walking-telemetry b { font-size: 13px; }
+  .observatory .planet-info .facts dt { font-size: 10px; }
+  .observatory .planet-info .description { display: block; font-size: 11px; }
+  .observatory .planet-info .eyebrow { display: none; }
+  .observatory .planet-info .primary-button { font-size: 11px; }
+  .observatory .surface-placement-tools button { padding: 9px 3px; font-size: 11px; gap: 3px; }
+  .surface-placement-tools svg { width: 14px; height: 14px; }
+  .surface-placement p { font-size: 10px; line-height: 1.5; margin-top: 5px; }
+  .observatory .viewport-tools .icon-button { width: 24%; height: 32px; }
+  .observatory .viewport-tools .icon-button svg { width: 17px; height: 17px; }
   .observatory .interaction-hint { display: none; }
-  .observatory .flight-touch .ui-panel-inner { padding: 6px 10px; }
-  .observatory .footer { padding: 0 12px; }
+  .observatory .footer { padding: 0 10px; font-size: 9px; }
+  .control-panel :is(.views,.layers) { grid-column: auto; }
+  .observatory .control-panel .ui-panel-inner { grid-template-columns: 1fr 1fr; gap: 8px 14px; padding: 7px 10px 9px; }
+  .control-panel .control-label { font-size: 10px; margin-bottom: 3px; }
+  .control-panel .switch { gap: 4px; }
+  .control-panel .segmented button { font-size: 11px; padding: 7px 2px; gap: 4px; }
+  .control-panel .layer-switches { gap: 6px; justify-content: space-between; }
+  .observatory .control-panel select { height: 34px; }
+  .observatory .ui-dock-bottom .flight-instruments.ui-panel:not([hidden]) { display: grid; grid-template-columns: 36px minmax(0,1fr); }
+  .observatory .ui-dock-bottom .flight-instruments .ui-panel-toggle { grid-column: 1; display: flex; flex-direction: column; justify-content: center; gap: 3px; font-size: 0; padding: 0; border: 0; border-right: 1px solid #8dc2dd25; }
+  .flight-instruments .ui-panel-toggle > span { gap: 0; }
+  #flight-ui .flight-instruments[data-collapsed="false"] .ui-panel-toggle > span:first-child {
+    display: block;
+    width: 2.25em;
+    color: #bdd6e4;
+    font-size: 10px;
+    line-height: 1.3;
+    letter-spacing: .05em;
+    white-space: normal;
+    text-align: center;
+  }
+  #flight-ui .flight-instruments[data-collapsed="false"] .ui-panel-toggle > span:first-child svg { display: none; }
+  .observatory .ui-dock-bottom .flight-instruments[data-collapsed="true"] .ui-panel-body { grid-column: 1 / -1; }
+  .observatory .ui-dock-bottom .flight-instruments[data-collapsed="true"] .ui-panel-toggle { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; font-size: 11px; padding: 0 8px; }
+  .observatory .ui-dock-bottom .flight-instruments[data-collapsed="true"] .ui-panel-toggle > span { gap: 6px; }
+  .observatory .flight-instruments .ui-panel-inner { grid-template-columns: 1fr 1.2fr .85fr; gap: 6px; padding: 6px 9px; }
+  .flight-instruments .ui-panel-inner > div { grid-template-rows: auto 22px auto; gap: 2px; }
+  .flight-instruments .ui-panel-inner > div:first-child { grid-template-columns: 1fr; }
+  .flight-instruments .ui-panel-inner > div:not(:first-child) { padding-left: 8px; }
+  .observatory .flight-instruments .ui-panel-inner :is(span,small) { display: block; letter-spacing: 0; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .observatory .flight-instruments strong { font-size: 16px; line-height: 22px; letter-spacing: 0; }
+  .observatory .flight-instruments #flight-speed-unit { grid-column: 1; grid-row: 3; }
+  .observatory .flight-instruments :is(#flight-engine,#flight-engine-range,.flight-save-info) { display: none; }
+  .observatory .flight-surface #flight-surface-altitude { font-size: 14px; }
+  .observatory .flight-surface .ui-panel-inner small { font-size: 10px; }
+  .observatory .walking-panel .ui-panel-inner > strong { font-size: 13px; line-height: 1.5; }
+  .observatory #flight-ui .walking-panel .walking-telemetry { grid-template-columns: 1fr; gap: 6px; }
+  .observatory #flight-ui .walking-panel .walking-telemetry > div { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 4px; row-gap: 2px; }
+  .walking-telemetry b { font-size: 12px; text-align: right; }
+  .observatory #flight-ui .walking-telemetry :is(span,small) { font-size: 10px; }
+  .walking-telemetry small { grid-column: 1 / -1; }
+  .observatory .walking-panel #walking-hint { font-size: 10px; }
 }
-@media (min-width: 801px) and (pointer: fine) {
-  .ui-workspace-flight .ui-dock-bottom { width: min(100%, 880px); justify-self: center; }
-  .ui-workspace-flight .flight-instruments .ui-panel-inner { gap: 10px; padding: 8px 16px; }
+@media (max-width: 800px) and (orientation: portrait) {
+  .ui-workspace { grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 8px; }
+  .ui-workspace-observe { top: 41px; }
+  .ui-dock-left, .ui-dock-right { max-height: 28dvh; }
+  .ui-workspace-flight .ui-dock-left, .ui-workspace-flight .ui-dock-right { max-height: clamp(164px, 24dvh, 224px); }
+  /* Keep the first row of surface actions accessible without covering the
+     horizon. The rest of each dock still scrolls, including saved flights. */
+  #flight-ui[data-landed="true"]:not([data-exploration="station"]) :is(.ui-dock-left,.ui-dock-right) {
+    max-height: clamp(128px, 15.25dvh, 164px);
+  }
+  .ui-dock-right { grid-column: 2; }
+  .ui-workspace .surface-placement:has(#place-ship:enabled) { order: -1; }
 }
-@media (max-height: 500px) and (pointer: coarse) {
-  .ui-workspace-flight { grid-template-columns: minmax(0, 24%) minmax(0, 1fr) minmax(0, 24%); grid-template-rows: minmax(0, 1fr) auto; }
-  .ui-workspace-flight .ui-dock-right { grid-column: 3; }
-  .ui-workspace-flight .ui-dock-left, .ui-workspace-flight .ui-dock-right { max-height: none; }
-  .ui-workspace-flight .ui-dock-bottom { grid-column: 1 / -1; grid-row: 2; grid-template-columns: 1.2fr 1fr; max-height: 39dvh; align-items: end; }
-  .observatory .ui-workspace-flight .flight-touch .ui-panel-inner { padding: 6px; }
+@media (max-width: 490px) {
+  .flight-instruments .instrument-en { display: none; }
+  .observatory .control-panel .ui-panel-inner { gap: 6px 12px; }
+  .control-panel :is(.views,.layers) { grid-column: 1 / -1; }
+  .control-panel .views .control-label, .control-panel .layers .control-label { display: none; }
+  .control-panel .layer-switches { justify-content: space-evenly; height: 32px; }
+}
+@media (max-width: 405px) {
+  .header .header-tools { gap: 3px; }
+  .header .header-tools .icon-button { width: 30px; }
+  .header .main-nav { gap: 2px; }
+  .header .main-nav button { font-size: 11px; }
+  .flight-mode .header .brand span { display: none; }
+  .observatory .surface-placement-tools svg { display: none; }
+}
+@media (max-width: 355px) {
+  .observatory .header { padding: 0 6px; }
+  .header .brand span { display: none; }
+  .header .header-tools .icon-button { width: 29px; }
+  .ui-panel[data-panel="bodies"] .ui-panel-toggle > span:first-child svg { display: none; }
+  .observatory .ui-workspace .flight-touch { --pad-key: 38px; }
+}
+@media (max-height: 620px) and (orientation: portrait) {
+  .observatory .ui-workspace-flight .flight-touch .ui-panel-toggle { min-height: 27px; height: 27px; }
+  .observatory .ui-workspace-flight .flight-touch .ui-panel-inner { padding-block: 1px; }
+  .observatory .ui-workspace-flight .flight-instruments .ui-panel-inner { padding-block: 4px; }
+  .ui-workspace-flight .ui-dock-bottom { max-height: 46dvh; }
+  .ui-workspace-observe .ui-dock-left, .ui-workspace-observe .ui-dock-right { max-height: 24dvh; }
+  .observatory .control-panel .ui-panel-inner { gap: 3px 10px; padding-block: 4px; }
+}
+@media (max-height: 620px) and (orientation: landscape) {
+  .observatory { --ui-header: 44px; --ui-footer: 18px; }
+  .ui-workspace { inset: 5px 7px; grid-template-columns: minmax(142px,23%) minmax(0,1fr) minmax(142px,23%); grid-template-rows: minmax(0,1fr) auto; gap: 5px; }
+  .ui-workspace-flight { top: calc(var(--ui-header) + 5px); }
+  .ui-workspace-flight .ui-dock-bottom { grid-row: 2; max-height: 40dvh; align-items: end; }
+  .observatory .ui-workspace-flight .flight-touch { --pad-key: 38px; }
+  .observatory .ui-workspace-flight .flight-touch .ui-panel-inner { padding: 1px 3px; }
+  .observatory .ui-workspace-flight .flight-touch .ui-panel-toggle { position: absolute; inset: 0; width: 36px; margin: auto; font-size: 0; gap: 0; padding: 0; justify-content: center; }
+  .ui-workspace-flight .flight-touch .ui-panel-toggle .ui-panel-chevron { display: none; }
+  .ui-workspace-flight .flight-touch .ui-panel-toggle { z-index: 2; }
+  .ui-workspace-flight .flight-touch[data-collapsed="true"] { min-height: 34px; }
   .observatory .ui-workspace-flight .flight-instruments .ui-panel-inner { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .observatory .ui-workspace-flight .flight-save-info { display: none; }
+  .observatory .control-panel .ui-panel-inner { grid-template-columns: 1.2fr 1.6fr .9fr .64fr; padding: 4px 8px; align-items: center; gap: 8px; }
+  .control-panel .control-label, .observatory .control-panel .segmented svg, .observatory .interaction-hint { display: none; }
+  .control-panel .layer-switches { gap: 3px; }
+  .control-panel .switch { font-size: 10px; gap: 3px; }
+  .observatory .ui-workspace .ui-panel-toggle { min-height: 27px; }
+  .ui-workspace .surface-placement:has(#place-ship:enabled) { order: -1; }
+  .observatory .surface-placement-tools svg { display: none; }
+}
+@media (max-height: 620px) and (orientation: landscape) and (pointer: coarse), (max-height: 620px) and (orientation: landscape) and (any-pointer: coarse) {
+  .ui-workspace-flight .ui-dock-bottom { grid-template-columns: minmax(302px, 1.06fr) minmax(0, 1fr); }
+}
+@media (max-height: 660px) and (min-width: 801px) {
+  .observatory .interaction-hint { display: none; }
+  .ui-workspace-observe .surface-placement:has(#place-ship:enabled) { order: -1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-panel-body, .ui-panel-inner, .ui-panel-chevron { transition: none !important; }

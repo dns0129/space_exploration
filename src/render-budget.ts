@@ -8,6 +8,7 @@ export class RenderBudget {
   private windowSeconds = 0;
   private healthySeconds = 0;
   private slowFrames = 0;
+  private severeFrames = 0;
   private sampledFrames = 0;
   private minimumRatio = 0.5;
   private holdSeconds = 0;
@@ -30,7 +31,7 @@ export class RenderBudget {
     this.averageMs = this.targetMs;
     this.windowSeconds = -1.5;
     this.healthySeconds = 0;
-    this.slowFrames = this.sampledFrames = 0;
+    this.slowFrames = this.sampledFrames = this.severeFrames = 0;
   }
   /** A still image needs no frame budget: return to full sharpness. Returns true if the ratio changed. */
   rest() {
@@ -38,12 +39,14 @@ export class RenderBudget {
     this.ratio = this.ceiling;
     this.effectLevel = this.maximumEffectLevel;
     this.windowSeconds = -1.5;
-    this.healthySeconds = this.slowFrames = this.sampledFrames = 0;
+    this.healthySeconds = this.slowFrames = this.sampledFrames = this.severeFrames = 0;
+    this.averageMs = this.targetMs;
     return true;
   }
   /** Ignore frames briefly, e.g. while a large texture uploads, so one stall doesn't blur the view. */
   hold(seconds: number) {
     this.holdSeconds = Math.max(this.holdSeconds, seconds);
+    this.severeFrames = 0;
   }
   sample(seconds: number) {
     if (!this.adaptive) return false;
@@ -55,8 +58,13 @@ export class RenderBudget {
     this.averageMs += (seconds * 1000 - this.averageMs) * (1 - Math.exp(-seconds * 2));
     this.sampledFrames++;
     if (seconds * 1000 > this.targetMs * 1.44) this.slowFrames++;
+    this.severeFrames = seconds * 1000 >= Math.max(80, this.targetMs * 4) ? this.severeFrames + 1 : 0;
     this.windowSeconds += seconds;
-    if (this.windowSeconds < 1) return false;
+    // A saturated software renderer may finish only a handful of frames
+    // per second. React to three sustained stalls without letting one
+    // shader compile or an isolated upload trigger a large resolution cut.
+    const severe = this.severeFrames >= 3;
+    if (this.windowSeconds < 1 && !severe) return false;
     this.windowSeconds = 0;
     const missedFraction = this.slowFrames / this.sampledFrames;
     this.slowFrames = this.sampledFrames = 0;
@@ -64,7 +72,11 @@ export class RenderBudget {
     const previousEffect = this.effectLevel;
     if (this.averageMs > this.targetMs * 1.14 || missedFraction > 0.045) {
       if (this.effectLevel > 0) this.effectLevel--;
-      else this.ratio = Math.max(Math.min(this.minimumRatio, this.ceiling), this.ratio * 0.82);
+      else {
+        const scale = severe ? Math.max(0.52, Math.min(0.82, Math.sqrt(this.targetMs / this.averageMs) * 1.2)) : 0.82;
+        this.ratio = Math.max(Math.min(this.minimumRatio, this.ceiling), this.ratio * scale);
+      }
+      this.severeFrames = 0;
       this.healthySeconds = 0;
     } else if (this.averageMs < this.targetMs * 1.032 && missedFraction <= 0.02) {
       // Recover sharpness steadily once frames are healthy again.

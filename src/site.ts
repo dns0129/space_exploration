@@ -1,5 +1,6 @@
 import "./site.css";
-import { SOLAR_SYSTEM, getBody, getBodySystem, isBodyId } from "./solar-system";
+import { SOLAR_SYSTEM, getBody, getBodySystem, getSystemGroup, isBodyId } from "./solar-system";
+import { MAP_SYSTEMS } from "./star-map-data";
 import { watchSiteVersion } from "./site-version";
 
 const base = import.meta.env.BASE_URL;
@@ -13,31 +14,64 @@ const arrow =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>';
 const orbit =
   '<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="20" cy="20" r="9"/><ellipse cx="20" cy="20" rx="19" ry="7" transform="rotate(-35 20 20)"/><circle cx="33" cy="11" r="2" fill="currentColor" stroke="none"/></svg>';
-const downloadLink = import.meta.env.VITE_PUBLIC_SITE === "true"
-  ? `${base}downloads/voyager-warp.zip`
-  : "https://dns0129.github.io/space_exploration/downloads/voyager-warp.zip";
-const directoryDownloadLink = downloadLink.replace('voyager-warp.zip', 'voyager-directory.zip');
+const packageLink = (edition: "warp" | "directory") => import.meta.env.VITE_PUBLIC_SITE === "true"
+  ? `${base}downloads/voyager-${edition}.zip?build=${revision}`
+  : `https://dns0129.github.io/space_exploration/downloads/voyager-${edition}.zip`;
+const downloadLink = packageLink("warp");
+const directoryDownloadLink = packageLink("directory");
 const flightLink = `${game}?mode=flight&build=${revision}#planet=earth`;
 const observationLink = (body: string) =>
   `${game}?build=${revision}#planet=${body}`;
+const abyssMap = `${game}?build=${revision}#map=black-hole`;
+const landingSites = [
+  ["miller", "浅海潮坪", "踩过浅水，回头看水波在吸积盘的倒影里散开。"],
+  ["mann", "冰川峡谷", "沿着冰裂纹走上山脊，在低重力下跃过雪坡。"],
+  ["edmunds", "红岩盆地", "顺风蚀谷地前行，寻找沙丘和岩层的交界。"],
+] as const;
 
 document.querySelector<HTMLDivElement>("#site")!.innerHTML = `
   <a class="skip-link" href="#main-content">跳到主要内容</a>
   <header class="site-header wrap">
     <a class="site-brand" href="#" aria-label="星际探索首页">${orbit}<span>星际探索<small>VOYAGER / SPACE EXPLORATION</small></span></a>
-    <nav class="site-nav" id="site-navigation" aria-label="网站导航"><a href="#destinations">探索目的地</a><a href="#experience">航行体验</a><a href="#guide">驾驶指南</a></nav>
+    <nav class="site-nav" id="site-navigation" aria-label="网站导航"><a href="#tidal-worlds">暗渊星系</a><a href="#destinations">探索目的地</a><a href="#experience">航行体验</a><a href="#guide">驾驶指南</a></nav>
     <div class="header-actions"><a class="header-launch" href="${flightLink}">进入驾驶舱 ${arrow}</a><button class="menu-toggle" aria-label="打开导航" aria-expanded="false" aria-controls="site-navigation"><span></span><span></span></button></div>
   </header>
   <main id="main-content">
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-orbits" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="hero-planet"><img src="${base}site/earth.png" width="900" height="900" alt="在阳光下呈现海洋、大陆与云层的三维地球" fetchpriority="high" /><span class="planet-coordinate">SOL III · EARTH<br>23° 26′ / BLUE PLANET</span></div>
-      <div class="hero-copy"><p class="section-kicker"><i></i>你的下一站，是宇宙 <span>MISSION 001</span></p><h1 id="hero-title">离开地球，<br>去看更远的<span>宇宙。</span></h1><p class="hero-intro">从熟悉的蓝色星球启航。<br>穿过星光，掠过土星环，让好奇心决定航向。</p><div class="hero-actions"><a class="button button-primary" href="${flightLink}">立即启航 ${arrow}</a><a class="text-link" href="#destinations">先探索太阳系 <span>↘</span></a></div><p class="launch-note"><span></span>浏览器直接体验 <i>·</i> 无需安装 <i>·</i> 支持键盘与触屏</p></div>
-      <div class="hero-bottom"><div class="hero-stats"><div><strong>${SOLAR_SYSTEM.length}<small>个</small></strong><span>太阳系 · 半人马座 α · 巴纳德星 · 参宿四 · 回声裂隙 · 黑洞</span></div><div><strong>8K</strong><span>真实银河全景背景</span></div><div><strong>1:1</strong><span>真实航区公里尺度 · 虚构航区原创设定</span></div></div><a class="scroll-cue" href="#destinations"><span>向未知出发<br><small>SCROLL TO EXPLORE</small></span><b>↓</b></a></div>
+      <div class="hero-copy"><p class="section-kicker"><i></i>你的下一站，是宇宙 <span>MISSION 001</span></p><h1 id="hero-title">离开地球，<br>去看更远的<span>宇宙。</span></h1><p class="hero-intro">从熟悉的蓝色星球启航。<br>穿过星光，掠过土星环，让好奇心决定航向。</p><div class="hero-actions"><a class="button button-primary" href="${flightLink}">立即启航 ${arrow}</a><a class="text-link" href="#tidal-worlds">探索暗渊星系 <span>↘</span></a></div><p class="launch-note"><span></span>浏览器直接体验 <i>·</i> 无需安装 <i>·</i> 支持键盘与触屏</p></div>
+      <div class="hero-bottom">
+        <div class="hero-stats">
+          <div><strong>${MAP_SYSTEMS.length}<small>个</small></strong><span>可探索航区</span></div>
+          <div><strong>${SOLAR_SYSTEM.length}<small>个</small></strong><span>星图目的地</span></div>
+          <div><strong>8K</strong><span>银河全景</span></div>
+        </div>
+        <a class="scroll-cue" href="#tidal-worlds"><span>向未知出发<br><small>SCROLL TO EXPLORE</small></span><b>↓</b></a>
+      </div>
+    </section>
+    <section class="expedition wrap section" id="tidal-worlds" aria-labelledby="expedition-title">
+      <div class="section-heading">
+        <div><p class="section-kicker">GARGANTUA / SURFACE LOG</p><h2 id="expedition-title">飞向暗渊，在黑洞旁着陆。</h2></div>
+        <p>受《星际穿越》启发的虚构航区，以下为游戏实景。<br>选一颗行星，在星图点击「降落探索」，着陆后按 E 离舱。</p>
+      </div>
+      <div class="landing-gallery">${landingSites.map(([id, terrain, caption]) => {
+        const planet = getBody(id);
+        return `<a class="landing-route" data-route="${id}" href="${abyssMap}&amp;orbit=${id}" aria-label="在星图中打开${planet.name}">
+          <div class="landing-photo"><img src="${base}site/${id}.jpg" width="1200" height="800" decoding="async" loading="lazy" alt="${planet.name}的${terrain}" /></div>
+          <span class="landing-label">${planet.english} <span>${terrain}</span></span>
+          <h3>${planet.name} ${arrow}</h3><p>${caption}</p>
+        </a>`;
+      }).join("")}</div>
+      <div class="expedition-foot"><span>键盘与触屏均可操作 · 走回飞船附近即可返舱</span><a class="text-link" href="${abyssMap}">查看暗渊星图 ${arrow}</a></div>
     </section>
     <section class="destinations wrap section" id="destinations" aria-labelledby="destinations-title">
       <div class="section-heading"><div><p class="section-kicker">01 / DESTINATIONS</p><h2 id="destinations-title">跨越恒星，探索 ${SOLAR_SYSTEM.length} 个目的地。</h2></div><p>从太阳系，到半人马座 α、巴纳德星、参宿四、回声裂隙与黑洞星系。<br>每一次靠近，都有新的风景。</p></div>
-      <div class="destination-tabs" role="group" aria-label="选择探索天体">${SOLAR_SYSTEM.map((body) => `<button data-destination="${body.id}" aria-pressed="${body.id === "earth"}" class="${body.id === "earth" ? "selected" : ""}">${body.name}</button>`).join("")}</div>
+      <div class="system-filter" role="group" aria-label="按航区筛选">
+        <button data-group="all" aria-pressed="true">全部</button>
+        ${MAP_SYSTEMS.map(system => `<button data-group="${system.id}" aria-pressed="false">${system.name}</button>`).join("")}
+      </div>
+      <div class="destination-tabs" role="group" aria-label="选择探索天体">${SOLAR_SYSTEM.map((body) => `<button data-destination="${body.id}" data-system="${getSystemGroup(body.id)}" aria-pressed="${body.id === "earth"}" class="${body.id === "earth" ? "selected" : ""}">${body.name}</button>`).join("")}</div>
       <article class="destination-detail" aria-live="polite"><div class="destination-number" id="destination-number">03</div><div class="destination-description"><p class="section-kicker" id="destination-english">EARTH / SOL III</p><h3 id="destination-name">地球</h3><p id="destination-description">我们的蓝色家园，也是星际旅程的起点。</p></div><dl class="destination-facts"><div><dt id="destination-radius-label">平均半径</dt><dd id="destination-radius">6,371 <small>km</small></dd></div><div><dt id="destination-distance-label">距太阳平均距离</dt><dd id="destination-distance">1.000 <small>AU</small></dd></div></dl><a class="round-link" id="destination-link" href="${observationLink("earth")}" aria-label="观测地球">${arrow}</a></article>
       <div class="world-cards"><a class="world-card earth-card" href="${observationLink("earth")}"><div class="card-top"><span>01 / OUR HOME</span>${arrow}</div><img src="${base}site/earth.png" alt="地球三维模型" width="900" height="900" loading="lazy" /><div class="card-bottom"><div><small>THE BLUE PLANET</small><h3>地球 <span>Earth</span></h3></div><span class="card-label">从这里出发</span></div></a><a class="world-card mars-card" href="${observationLink("mars")}"><div class="card-top"><span>02 / RED FRONTIER</span>${arrow}</div><img src="${base}site/mars.png" alt="火星的红色地表" width="900" height="900" loading="lazy" /><div class="card-bottom"><div><small>THE RED PLANET</small><h3>火星 <span>Mars</span></h3></div><span class="card-label">岩石世界</span></div></a><a class="world-card saturn-card" href="${observationLink("saturn")}"><div class="card-top"><span>03 / BEYOND THE RINGS</span>${arrow}</div><img src="${base}site/saturn.png" alt="土星与倾斜的环系" width="900" height="900" loading="lazy" /><div class="card-bottom"><div><small>THE RINGED GIANT</small><h3>土星 <span>Saturn</span></h3></div><span class="card-label">环系奇观</span></div></a></div>
     </section>
@@ -81,7 +115,7 @@ document
         SOLAR_SYSTEM.indexOf(body),
       ).padStart(2, "0");
       document.querySelector("#destination-english")!.textContent =
-        `${body.english} / ${body.caption}`;
+        body.caption.toUpperCase().startsWith(body.english.toUpperCase()) ? body.caption : `${body.english} / ${body.caption}`;
       document.querySelector("#destination-name")!.textContent = body.name;
       document.querySelector("#destination-description")!.textContent =
         body.description.replace(/<br\s*\/?\s*>/g, "");
@@ -99,4 +133,17 @@ document
       link.setAttribute("aria-label", `观测${body.name}`);
     }),
   );
+const filters = document.querySelectorAll<HTMLButtonElement>("[data-group]");
+const tabs = document.querySelector<HTMLDivElement>(".destination-tabs")!;
+filters.forEach(filter => filter.addEventListener("click", () => {
+  filters.forEach(item => item.setAttribute("aria-pressed", String(item === filter)));
+  const group = filter.dataset.group;
+  tabs.querySelectorAll<HTMLButtonElement>("button").forEach(tab => {
+    tab.hidden = group !== "all" && tab.dataset.system !== group;
+  });
+  const current = tabs.querySelector<HTMLButtonElement>('button:not([hidden])[aria-pressed="true"]');
+  const selected = current ?? tabs.querySelector<HTMLButtonElement>("button:not([hidden])")!;
+  if (!current) selected.click();
+  tabs.scrollLeft = selected.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - selected.offsetWidth) / 2;
+}));
 watchSiteVersion();

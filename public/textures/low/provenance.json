@@ -110,6 +110,12 @@
       "sourceSha256": "7b8d00abbbbb58c4e10554d7476e57fe2b2eb96583e40a8b85ef65606432eeb8"
     },
     {
+      "file": "low/edmunds-4k.jpg",
+      "derivedFrom": "edmunds-4k.jpg",
+      "sha256": "104db46489abe6307dfcedb3d15f2b54003145886f0ca9fa10163fe9038b1ff4",
+      "sourceSha256": "07641ad2b4c7a9812502788a00450aeba054b0b72332b75bde526827545cd8ea"
+    },
+    {
       "file": "low/enceladus-real.jpg",
       "derivedFrom": "enceladus-real.jpg",
       "sha256": "24f8e60a9a94b1dcd286acc8a896347a57cba858f7c4215ec2f836644f7577d1",
@@ -146,6 +152,12 @@
       "sourceSha256": "43cc6e8402e35c7f0b316ad766ee6171495257dff05194a66be5646ee004d42c"
     },
     {
+      "file": "low/mann-4k.jpg",
+      "derivedFrom": "mann-4k.jpg",
+      "sha256": "23bc5bbc26e6309f65e26bb309015b815db427265710e3f7de1d52c4101f78d9",
+      "sourceSha256": "661a39f1d52ad33dc8e44c1a04ce576c303cd9cbfd903d436a56bf28b3946657"
+    },
+    {
       "file": "low/mars-real.jpg",
       "derivedFrom": "mars-real.jpg",
       "sha256": "579a0fd67eea9ccffd6b138f3494eaaed244d3c1364d37e197f2eae640c51c8a",
@@ -162,6 +174,12 @@
       "derivedFrom": "milky-way-4k.jpg",
       "sha256": "eb46b60db419b1f37310a2031b645cdcd9500e1b6e92e874ac97cb4fd66a029f",
       "sourceSha256": "2c8d81c5cd767244ad49c8bd97df7a47f925fc24384e23d5f6772983b5d75f8b"
+    },
+    {
+      "file": "low/miller-4k.jpg",
+      "derivedFrom": "miller-4k.jpg",
+      "sha256": "f53dc1fe07eedfcaf9bb511de908b0f58ee49fb9dc109afa005830e423975591",
+      "sourceSha256": "949bf0378d63627a0222ce55980703093a6f810f07331e178a8dc23e3e838dba"
     },
     {
       "file": "low/mimas-real.jpg",

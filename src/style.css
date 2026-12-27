@@ -916,52 +916,111 @@ dialog h2 {
   right: 14px;
   top: 14px;
 }
-.dialog-intro {
-  font-size: 12px;
-  color: #94a9bf;
-  line-height: 2;
-  letter-spacing: 0.5px;
+#help-dialog {
+  --guide-edge: clamp(16px, 4vw, 30px);
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(90dvh, 820px);
+  padding: 0;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #40556b transparent;
+  background: #0c1723;
+  border-radius: 18px;
 }
-.guide {
-  font-size: 11px;
-  margin: 24px 0;
+.guide-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #101f2e;
+  padding: 18px var(--guide-edge) 15px;
+  border-bottom: 1px solid var(--line);
 }
-.guide div {
+.guide-heading h2 {
+  margin: 6px 0 0;
+  font-size: 21px;
+}
+.guide-heading .dialog-close {
+  height: 40px;
+  width: 40px;
+}
+.guide-chapters {
+  padding: 0 var(--guide-edge) 18px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #aec1d1;
+  overflow-wrap: anywhere;
+}
+.guide-route { margin: 16px 0; }
+.guide-route strong {
+  display: inline-block;
+  margin-right: 9px;
+  color: #90e0ce;
+  font-weight: 500;
+  letter-spacing: 1px;
+}
+.guide-chapters details {
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 95px;
+}
+.guide-chapters summary {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  border-top: 1px solid var(--line);
-  padding: 14px 0;
-  gap: 12px;
-}
-.guide dt {
-  color: #bdd0df;
-}
-.guide dd {
-  margin: 0;
-  color: #879db4;
-  text-align: right;
-}
-.scope-note {
-  font-size: 10px;
-  line-height: 1.9;
-  color: #6e859c;
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-}
-.credits {
-  font-size: 10px;
-  color: #6e859c;
-  line-height: 1.9;
-  margin-top: 20px;
-}
-.credits summary {
+  color: #dae6ef;
+  font-size: 14px;
+  letter-spacing: 0.8px;
+  min-height: 47px;
   cursor: pointer;
+  list-style: none;
 }
-.credits a {
-  color: #9dbed7;
+.guide-chapters summary::-webkit-details-marker { display: none; }
+.guide-chapters summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
 }
-.credits p {
-  margin-bottom: 0;
+.guide-chapters details[open] summary, .guide-chapters summary:hover { color: #90e0ce; }
+.guide-chapters details[open] summary::after { transform: rotate(225deg); }
+.guide-chapters kbd {
+  display: inline-block;
+  min-width: 21px;
+  line-height: 18px;
+  padding: 0 4px;
+  background: #163042;
+  color: #cae6eb;
+  border: 1px solid #375167;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: center;
+}
+.guide { margin: 0 0 12px; }
+.guide div {
+  display: grid;
+  grid-template-columns: clamp(77px, 24%, 116px) 1fr;
+  padding: 6px 0;
+  gap: 10px;
+}
+.guide dt { color: #d3e1ec; }
+.guide dd { margin: 0; }
+.guide-foot, .guide-chapters .credits p {
+  font-size: 12px;
+  color: #9db1c5;
+}
+.guide-foot {
+  margin: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.credits a { color: #95d3de; }
+@media (max-height: 480px) {
+  .guide-heading { padding-top: 10px; padding-bottom: 10px; }
+  .guide-heading .eyebrow { display: none; }
+  .guide-heading h2 { margin: 0; font-size: 17px; }
+  .guide-heading .dialog-close { top: 3px; }
 }
 @media (min-width: 1600px) {
   .planet-info {
@@ -1432,15 +1491,6 @@ dialog h2 {
   }
   dialog {
     padding: 28px;
-  }
-  .guide {
-    font-size: 10px;
-  }
-  .guide dd {
-    max-width: 60%;
-  }
-  .dialog-intro {
-    font-size: 11px;
   }
 }
 @media (max-width: 380px) {
@@ -2238,8 +2288,6 @@ dialog h2 {
 .flight-ui[data-mode="walking"] .flight-thrust-pad [data-flight-input="Space"] { grid-column: 2; grid-row: 2; border-color: #a2dbc48c; color: #d5f5e7; }
 .flight-ui[data-mode="walking"] .flight-thrust-pad [data-flight-input="KeyD"] { grid-column: 3; grid-row: 2; }
 .flight-ui[data-mode="walking"] .flight-thrust-pad [data-flight-input="KeyS"] { grid-column: 2; grid-row: 3; }
-.walking-guide { color: #a9c5ca; font-size: 12px; line-height: 1.9; }
-.walking-guide strong { color: #c5ebd9; }
 @media (max-width: 800px) {
   .walking-panel,
   .flight-ui[data-mode="walking"] .walking-panel { top: 232px; left: 20px; width: min(330px, calc(100% - 40px)); padding: 12px 14px; gap: 10px; }

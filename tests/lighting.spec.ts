@@ -90,3 +90,62 @@ test("透明光在线性 HDR 中合成，再映射一次；浮点目标保留超
   expect(Math.max(...result.composited.map((value, i) => Math.abs(value - result.premixed[i])))).toBeLessThanOrEqual(1);
   expect(Math.max(...result.composited.map((value, i) => Math.abs(value - result.displayBlended[i])))).toBeGreaterThan(10);
 });
+
+test("超清软件渲染只平滑阶梯边缘，保留单像素星点和细线", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/site.html");
+  const samples = await page.evaluate(async () => {
+    const THREE = await import("/node_modules/.vite/deps/three.js");
+    const { HdrPipeline } = await import("/src/hdr-pipeline.ts");
+    const { lightingQuality } = await import("/src/lighting-quality.ts");
+    const renderer = new THREE.WebGLRenderer(), scene = new THREE.Scene(), camera = new THREE.Camera();
+    renderer.setSize(16, 16);
+    const pipeline = new HdrPipeline(renderer);
+    const plane = new THREE.PlaneGeometry(2, 2);
+    const material = new THREE.ShaderMaterial({
+      vertexShader: "void main() { gl_Position=vec4(position.xy,0.0,1.0); }",
+      fragmentShader: `void main() {
+        ivec2 p=ivec2(gl_FragCoord.xy);
+        bool star=p==ivec2(12,12), line=p.x==9, triangle=p.x+p.y<=6;
+        gl_FragColor=vec4(vec3((star||line||triangle)?0.65:0.0),1.0);
+      }`,
+    });
+    scene.add(new THREE.Mesh(plane, material));
+    const gl = renderer.getContext();
+    const pixel = (x: number, y: number) => {
+      const bytes = new Uint8Array(4);
+      gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      return bytes[0];
+    };
+    try {
+      return [[0, 2], [4, 2], [4, 0]].map(([requested, effect]) => {
+        const quality = { ...lightingQuality("ultra", false, effect), bloomStrength: 0 };
+        pipeline.configure(quality, true, requested);
+        pipeline.begin();
+        renderer.render(scene, camera);
+        pipeline.finish();
+        return { edge: renderer.domElement.dataset.edgeFilter, inside: pixel(3, 3), outside: pixel(4, 3),
+          star: pixel(12, 12), line: pixel(9, 8), nearby: pixel(12, 11), flat: pixel(1, 1), error: gl.getError() };
+      });
+    } finally {
+      material.dispose();
+      plane.dispose();
+      pipeline.dispose();
+      renderer.dispose();
+    }
+  });
+  expect(errors).toEqual([]);
+  const [off, on, minimum] = samples;
+  expect(off.edge).toBe("false");
+  expect(on.edge).toBe("true");
+  expect(minimum).toEqual(off);
+  expect(on.inside).toBeLessThan(off.inside);
+  expect(on.outside).toBeGreaterThan(off.outside);
+  expect(on.inside).toBeGreaterThan(on.outside);
+  expect(on.line).toBe(off.line);
+  expect(on.star).toBe(off.star);
+  expect(on.nearby).toBe(0);
+  expect(on.flat).toBe(off.flat);
+  expect(on.error).toBe(0);
+});

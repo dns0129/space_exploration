@@ -1,0 +1,193 @@
+import { expect, test } from "@playwright/test";
+import * as THREE from "three";
+import { lightingQuality } from "../src/lighting-quality";
+import { ShipDynamics } from "../src/ship-dynamics";
+import { SurfaceScene } from "../src/surface-scene";
+
+test("俯视云层与天空共享相机、天气、采样档位，离开地表后恢复完整天空", () => {
+  const ship = new ShipDynamics(), scene = new SurfaceScene();
+  const camera = new THREE.PerspectiveCamera(), sun = new THREE.PointLight();
+  const sky = scene.sky.material as THREE.ShaderMaterial;
+  try {
+    for (const id of ["miller", "mann", "edmunds", "earth"] as const) {
+      const up = new THREE.Vector3(0, id === "mann" ? -1 : 1, 0);
+      expect(ship.placeOnSurface(id, up.toArray())).toBeNull();
+      const altitude = id === "edmunds" ? 20 : id === "mann" ? 14 : 12;
+      const radius = ship.environment.body.radius * ship.scale.metresPerUnit;
+      camera.position.copy(ship.localPositionM).addScaledVector(up, radius + altitude * 1000 - ship.bodyRadialM.length());
+      sun.position.copy(up);
+      scene.update(ship, camera, sun);
+      const mesh = scene.group.getObjectByName("complete-surface-globe") as THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>;
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<THREE.Material["onBeforeCompile"]>[0];
+      mesh.material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+      expect(sky.uniforms.altitude.value).toBeCloseTo(altitude, 5);
+      if (id === "earth") {
+        expect(sky.uniforms.terrainClouds.value).toBe(0);
+        expect(shader.fragmentShader).not.toContain("scatterViewClouds");
+        continue;
+      }
+      expect(sky.uniforms.terrainClouds.value).toBe(1);
+      expect(sky.uniforms.cloudVolume.value).toBeGreaterThan(0);
+      expect(shader.uniforms.groundCloudMapBlend.value).toBe(0);
+      expect(shader.fragmentShader).toContain("scatterViewClouds(rayToSurface, stopKm)");
+      for (const key of ["up", "altitude", "radius", "cloudVolume", "cloudScale", "cloudCoverage",
+        "cloudColor", "time", "sun", "atmosphericField", "stellarVisibility", "boundaryAir"])
+        expect(shader.uniforms[key]).toBe(sky.uniforms[key]);
+      for (const preset of ["standard", "high", "ultra"] as const) {
+        const quality = lightingQuality(preset);
+        scene.configureLighting(quality);
+        expect(shader.uniforms.groundCloudSteps.value).toBe(quality.cloudSteps);
+        expect(shader.uniforms.fieldReflections.value).toBe(quality.reflectionLevel);
+        expect(sky.defines.CLOUD_STEPS).toBe(quality.cloudSteps);
+      }
+      scene.configureLighting({ ...lightingQuality("high"), reflectionLevel: 0 });
+      expect(shader.uniforms.fieldReflections.value).toBe(0);
+      scene.updateSky(ship, camera, sun, ship.environment, false);
+      expect(sky.uniforms.terrainClouds.value).toBe(0);
+    }
+  } finally {
+    scene.dispose();
+  }
+});
+
+test("俯视可见云层，云层前方的山壁遮住积云和卷云", async ({ page }) => {
+  await page.goto("/site.html");
+  const result = await page.evaluate(async () => {
+    const THREE = await import("/node_modules/.vite/deps/three.js");
+    const { entryClouds, groundEntryClouds } = await import("/src/entry-clouds.ts");
+    const { weatherShader, weatherVolume } = await import("/src/weather-volume.ts");
+    const { stellarShader } = await import("/src/stellar-light.ts");
+    const renderer = new THREE.WebGLRenderer();
+    renderer.setSize(8, 8);
+    const camera = new THREE.Camera(), scene = new THREE.Scene(), volume = weatherVolume();
+    const up = new THREE.Vector3(0, 1, 0);
+    // A controlled overcast fixture isolates the terrain cutoff from particular
+    // weather seeds, map exposure and the presence of a background sky pass.
+    const uniforms = {
+      up: { value: up }, sun: { value: up }, radius: { value: 6580 }, altitude: { value: 17 },
+      cloudCoverage: { value: 1 }, cloudScale: { value: 1 }, cloudVolume: { value: 1 },
+      time: { value: 0 }, showSolarDisk: { value: 0 }, atmosphericField: { value: volume },
+      cloudColor: { value: new THREE.Color(0xffffff) }, lightTint: { value: new THREE.Color(0xffffff) },
+      stellarEnergy: { value: 1 }, stellarVisibility: { value: 1 }, groundCloudSteps: { value: 4 },
+      surfaceRange: { value: 0 }, testRay: { value: new THREE.Vector3() },
+      boundaryAir: { value: new THREE.Vector4(0, 0, 0, 0) },
+    };
+    const material = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: "void main(){ gl_Position = vec4(position.xy,0.,1.); }",
+      fragmentShader: `
+        uniform float surfaceRange;
+        uniform vec3 testRay;
+        uniform int groundCloudSteps;
+        #define CLOUD_STEPS groundCloudSteps
+        ${stellarShader}
+        ${weatherShader}
+        ${entryClouds}
+        void main() {
+          vec3 groundCamera = vec3(0.0), groundPosition = testRay * surfaceRange;
+          float groundDistance = surfaceRange;
+          vec3 outgoingLight = vec3(0.0);
+          ${groundEntryClouds}
+          gl_FragColor = vec4(outgoingLight,1.0);
+        }`,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    const gl = renderer.getContext(), pixel = new Uint8Array(4);
+    const capture = (distanceKm: number) => {
+      uniforms.surfaceRange.value = distanceKm * 1000;
+      renderer.render(scene, camera);
+      gl.readPixels(4, 4, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[0];
+    };
+    const values = [];
+    for (const pole of [-1, 1]) for (const steps of [4, 6, 8]) {
+      up.y = pole;
+      uniforms.testRay.value.copy(up).negate();
+      uniforms.groundCloudSteps.value = steps;
+      uniforms.altitude.value = 17;
+      const terrain = capture(0.5), visible = capture(17);
+      uniforms.altitude.value = 22;
+      const highTerrain = capture(0.5);
+      values.push({ terrain, visible, highTerrain });
+    }
+    // A horizontal sight-line accumulates aerosol extinction only up to
+    // the terrain. Near footsteps and high-elevation rays stay unobscured.
+    uniforms.cloudVolume.value = 0;
+    uniforms.altitude.value = 0;
+    uniforms.boundaryAir.value.set(1, 1, 1, 0.23);
+    uniforms.testRay.value.set(1, 0, 0);
+    const close = capture(0.03), middle = capture(1), horizon = capture(8), beyond = capture(50);
+    uniforms.testRay.value.copy(up);
+    const above = capture(8);
+    const error = gl.getError();
+    material.dispose(); mesh.geometry.dispose(); volume.dispose();
+    renderer.dispose(); renderer.forceContextLoss();
+    return { values, error, close, middle, horizon, beyond, above };
+  });
+  expect(result.error).toBe(0);
+  expect(result.close).toBe(0);
+  expect(result.middle).toBeGreaterThan(20);
+  expect(result.horizon).toBeGreaterThan(result.middle);
+  expect(result.beyond).toBe(result.horizon);
+  expect(result.above).toBe(0);
+  for (const sample of result.values) {
+    expect(sample.visible).toBeGreaterThan(25);
+    expect(sample.terrain).toBe(0);
+    expect(sample.highTerrain).toBe(0);
+  }
+});
+
+test("三颗行星的晨空在各档位有颜色，被地面挡住的天空像素不再绘制", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/site.html");
+  const samples = await page.evaluate(async () => {
+    const THREE = await import("/node_modules/.vite/deps/three.js");
+    const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+    const { SurfaceScene } = await import("/src/surface-scene.ts");
+    const { prepareTerrainFields } = await import("/shared/terrain-fields.mjs");
+    const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
+    const { lightingQuality } = await import("/src/lighting-quality.ts");
+    const ids = ["miller", "mann", "edmunds"];
+    await prepareTerrainFields(ids);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(16, 16);
+    const gl = renderer.getContext();
+    const pixel = new Uint8Array(4);
+    const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 1e7);
+    const sun = new THREE.PointLight(), surface = new SurfaceScene(), ship = new ShipDynamics();
+    const scene = new THREE.Scene(), results = [];
+    scene.add(surface.sky);
+    function brightness(y: number) {
+      gl.readPixels(8, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[0] + pixel[1] + pixel[2];
+    }
+    try {
+      for (const [index, id] of ids.entries()) {
+        const up = new THREE.Vector3().fromArray(tidalLandingPoint(id));
+        if (ship.placeOnSurface(id, up.toArray())) throw new Error("Cannot land on " + id);
+        const source = ship.activeBodies.find((body: { id: string }) => body.id === "gargantua");
+        sun.position.fromArray(source.position).sub(ship.position);
+        camera.position.copy(ship.localPositionM).addScaledVector(up, 3000);
+        camera.up.copy(up);
+        camera.lookAt(sun.position.clone().projectOnPlane(up).normalize().add(camera.position));
+        surface.configureLighting(lightingQuality(["standard", "high", "ultra"][index]));
+        surface.updateSky(ship, camera, sun, ship.environment, true);
+        renderer.render(scene, camera);
+        results.push({ id, sky: brightness(12), ground: brightness(2), error: gl.getError() });
+      }
+      return results;
+    } finally {
+      surface.dispose();
+      renderer.dispose();
+    }
+  });
+  expect(errors).toEqual([]);
+  for (const sample of samples) {
+    expect(sample.error).toBe(0);
+    expect(sample.sky, sample.id).toBeGreaterThan(35);
+    expect(sample.ground, sample.id).toBe(0);
+  }
+});

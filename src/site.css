@@ -106,6 +106,7 @@ svg {
   border: 1px solid #ffffff32;
   padding: 13px 17px;
   font-size: 12px;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 25px;
@@ -269,10 +270,11 @@ h1 span {
 .planet-coordinate {
   position: absolute;
   bottom: 25%;
-  right: 8%;
+  right: max(8%, 68px);
   font: 9px/1.8 monospace;
   letter-spacing: 2px;
-  color: #94a4b5;
+  color: #c1d4df;
+  text-shadow: 0 1px 3px #01070e, 0 0 8px #01070e;
   padding-left: 16px;
   border-left: 1px solid #b4cbd855;
 }
@@ -383,6 +385,101 @@ h2 {
   color: var(--muted);
   line-height: 1.9;
   margin: 0;
+}
+.landing-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(18px, 2vw, 32px);
+}
+.landing-route {
+  display: block;
+  min-width: 0;
+}
+.landing-photo {
+  overflow: hidden;
+  background: #0d1620;
+}
+.landing-photo img {
+  width: 100%;
+  height: auto;
+  display: block;
+  aspect-ratio: 3/2;
+  object-fit: cover;
+}
+.landing-label,
+.landing-route h3,
+.expedition-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.landing-label {
+  color: var(--lime);
+  font: 11px/1.5 monospace;
+  letter-spacing: 1.7px;
+  margin-top: 21px;
+}
+.landing-label > span {
+  font: 12px/1.5 sans-serif;
+  color: #acb5c0;
+}
+.landing-route h3 {
+  margin: 9px 0 7px;
+  font-size: 23px;
+  font-weight: 500;
+}
+.landing-route h3 svg {
+  width: 24px;
+  color: var(--lime);
+}
+.landing-route p,
+.expedition-foot {
+  color: #a9b2be;
+  font-size: 13px;
+  line-height: 1.85;
+  margin: 0;
+}
+.expedition-foot {
+  flex-wrap: wrap;
+  padding: 19px 0 22px;
+  margin-top: 28px;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+.landing-route:is(:hover,:focus-visible) h3 {
+  color: var(--lime);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .landing-photo img { transition: transform 0.5s ease; }
+  .landing-route:is(:hover,:focus-visible) img { transform: scale(1.04); }
+}
+.system-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+.system-filter button {
+  color: #b8c1ce;
+  background: transparent;
+  border: 1px solid #ffffff29;
+  padding: 9px 15px;
+  border-radius: 99px;
+  font-size: 12px;
+}
+.system-filter button:is(:hover,:focus-visible) {
+  border-color: var(--lime);
+}
+.system-filter button[aria-pressed="true"] {
+  color: #121924;
+  background-color: var(--lime);
+}
+@media (max-width: 730px) {
+  .landing-gallery { grid-template-columns: 1fr; gap: 32px; }
+  .landing-label { margin-top: 14px; }
+  .landing-route h3 { font-size: 21px; }
+  .expedition-foot { font-size: 12px; }
+  .system-filter button { padding: 9px 13px; }
 }
 .destination-tabs {
   display: flex;
@@ -892,6 +989,9 @@ kbd {
     top: 75px;
     width: 62%;
   }
+  .planet-coordinate {
+    right: max(8%, 30px);
+  }
   .hero-stats {
     gap: 28px;
   }
@@ -987,7 +1087,7 @@ kbd {
     display: flex;
   }
   .hero {
-    min-height: 900px;
+    min-height: min(900px, calc(430px + 100vw));
     align-items: flex-start;
     padding-top: 49px;
   }
@@ -1009,7 +1109,7 @@ kbd {
     margin-left: auto;
   }
   h1 {
-    font-size: 43px;
+    font-size: clamp(35px, 11vw, 43px);
     line-height: 1.4;
     letter-spacing: -1.5px;
     margin-bottom: 20px;
@@ -1046,8 +1146,9 @@ kbd {
     max-width: 530px;
   }
   .planet-coordinate {
-    font-size: 7px;
-    right: 5%;
+    font-size: 8px;
+    letter-spacing: 1.2px;
+    right: max(9%, 7.5vw);
     bottom: 27%;
   }
   .hero-orbits {
@@ -1064,8 +1165,11 @@ kbd {
     justify-content: space-between;
   }
   .hero-stats > div {
-    padding-right: 16px;
+    padding-right: 7vw;
     min-width: 0;
+  }
+  .hero-stats > div:last-child {
+    padding-right: 0;
   }
   .hero-stats strong {
     font-size: 30px;
@@ -1074,7 +1178,7 @@ kbd {
     font-size: 10px;
   }
   .hero-stats span {
-    font-size: 8px;
+    font-size: 10px;
     letter-spacing: 0;
   }
   .scroll-cue {
@@ -1288,6 +1392,23 @@ kbd {
   .footer-right p {
     margin-top: 20px;
     font-size: 8px;
+  }
+}
+@media (max-width: 380px) {
+  .site-header .site-brand small {
+    display: none;
+  }
+}
+@media (min-width: 540px) and (max-width: 760px) {
+  .hero {
+    --earth-top: clamp(175px, calc(720px - 73vw), 330px);
+    min-height: calc(var(--earth-top) + 570px);
+  }
+  .hero-planet {
+    top: var(--earth-top);
+  }
+  .hero-orbits {
+    top: calc(var(--earth-top) - 40px);
   }
 }
 @media (prefers-reduced-motion: reduce) {

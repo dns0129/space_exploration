@@ -1,10 +1,15 @@
 import { getTerrainHeightField, terrainDefinitions } from "./terrain-fields.mjs";
 import { getEchoTerrainHeightField, echoTerrainDefinitions } from "./echo-terrain.mjs";
+import { glacialSlope, desertSlope, tidalTerrainGLSL } from "./tidal-relief.mjs";
 
 // Gameplay profiles: density and inferred rocky relief are illustrative. Earth
 // macrorelief uses the same shipped GEBCO elevation as its visible surface.
 const profiles = {
   gargantua: { solid: false, gravity: 0, landingReason: "黑洞没有固体地表，无法着陆；请留在吸积盘外的安全航区" },
+  // Fictional landing sites. Miller's traversable tidal flats have a shallow seabed.
+  miller: { sky: "#92c3d4", ground: "#447581", gravity: 12.75, gravityEstimated: true, density: 1.18, scaleKm: 7.7 },
+  mann: { sky: "#9dbbe5", ground: "#a9c0d2", gravity: 6.34, gravityEstimated: true, density: 0.53, scaleKm: 6.8 },
+  edmunds: { sky: "#e9af86", ground: "#ae7760", gravity: 9.04, gravityEstimated: true, density: 0.87, scaleKm: 8.4 },
   "earth-station": { solid: false, gravity: 0 },
   ceres: { ground: "#82776a", gravity: 0.27 },
   sun: { solid: false, sky: "#ff9b42", gravity: 274 },
@@ -69,8 +74,14 @@ const profiles = {
   triton: { gravity: 0.779 },
   nereid: { gravity: 0.071 },
 };
+// Profiles are immutable world constants. Terrain generation and every swept
+// collision test can look them up without allocating a record for each vertex.
+const defaults = Object.freeze({ solid: true, sky: "#000000", ground: "#aaa79b",
+  gravity: 1.62, gravityEstimated: false, density: 0, scaleKm: 1 });
+const resolvedProfiles = new Map(Object.entries(profiles).map(([id, profile]) =>
+  [id, Object.freeze({ ...defaults, ...profile })]));
 export function surfaceProfile(id) {
-  return { solid: true, sky: "#000000", ground: "#aaa79b", gravity: 1.62, gravityEstimated: false, density: 0, scaleKm: 1, ...profiles[id] };
+  return resolvedProfiles.get(id) ?? defaults;
 }
 // Smooth 3D value noise avoids longitude seams and remains stable when tiles move.
 function earthNoise(x, y, z) {
@@ -102,10 +113,14 @@ export function legacyTerrainHeightKm(id, normal) {
     const mountain = Math.max(0, Math.min(1, (region - 0.28) / 0.42));
     return 0.06 + mountain * (0.25 + 4.6 * ridge ** 3) + shoulder * 0.22 + detail * 0.045;
   }
-  const seed = [...id].reduce((sum, c) => sum + c.charCodeAt(0), 0) * 0.17;
+  const seed = terrainDefinitions[id]?.fineSeed
+    ?? [...id].reduce((sum, c) => sum + c.charCodeAt(0), 0) * 0.17;
+  return 0.065 + fineRelief(x, y, z, seed);
+}
+function fineRelief(x, y, z, seed) {
   const broad = Math.sin(x * 1900 + seed) * Math.sin(y * 1700 - seed) * Math.cos(z * 2100);
   const fine = Math.sin(x * 7200 + y * 3600 + seed) * Math.cos(z * 6400 - y * 3200);
-  return 0.065 + broad * 0.045 + fine * 0.009;
+  return broad * 0.045 + fine * 0.009;
 }
 export const TERRAIN_VERSION = 2;
 export const terrainHeightField = id => getEchoTerrainHeightField(id) ?? getTerrainHeightField(id);
@@ -139,37 +154,65 @@ export function terrainMapNormal(id, uv) {
 // Pixel centres and wrap/clamp exactly match an uncoloured, linear-filtered
 // DataTexture with flipY=false. Neither quality nor distance changes this field.
 export function sampleTerrainField(field, uv) {
-  const x = (uv[0] - Math.floor(uv[0])) * field.width - .5;
-  const y = Math.max(0, Math.min(field.height - 1, uv[1] * field.height - .5));
+  return sampleUv(field, uv[0], uv[1]);
+}
+function sampleUv(field, u, v) {
+  const x = (u - Math.floor(u)) * field.width - .5;
+  const y = Math.max(0, Math.min(field.height - 1, v * field.height - .5));
   const ix = Math.floor(x), iy = Math.floor(y);
   const tx = x - ix, ty = y - iy;
-  const wrap = n => (n % field.width + field.width) % field.width;
+  const left = ix < 0 ? field.width - 1 : ix;
+  const right = left + 1 === field.width ? 0 : left + 1;
   const north = Math.min(iy + 1, field.height - 1);
-  const a = field.data[iy * field.width + wrap(ix)], b = field.data[iy * field.width + wrap(ix + 1)];
-  const c = field.data[north * field.width + wrap(ix)], d = field.data[north * field.width + wrap(ix + 1)];
+  const a = field.data[iy * field.width + left], b = field.data[iy * field.width + right];
+  const c = field.data[north * field.width + left], d = field.data[north * field.width + right];
   return ((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty) / 255;
+}
+
+// Bind the frame once per resident field. Horizon rebuilds can sample tens of
+// thousands of unit vectors without allocating arrays or normalising twice.
+const fieldSamplers = new WeakMap();
+const zeroHeight = () => 0;
+export function unitTerrainSampler(id) {
+  if (!surfaceProfile(id).solid) return zeroHeight;
+  const field = terrainHeightField(id);
+  if (!field) return (x, y, z) => legacyTerrainHeightKm(id, [x, y, z]);
+  let sample = fieldSamplers.get(field);
+  if (sample) return sample;
+  const tilt = field.tiltRad, yaw = -field.yawRad + field.mapOffset * Math.PI * 2;
+  const ct = Math.cos(tilt), st = Math.sin(tilt), cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const extra = id === "mann" ? glacialSlope : id === "edmunds" ? desertSlope : zeroHeight;
+  sample = (x, y, z) => {
+    const tx = ct * x + st * y;
+    const ty = -st * x + ct * y;
+    const u = Math.atan2(-sy * tx + cy * z, -(cy * tx + sy * z)) / (Math.PI * 2);
+    const v = .5 + Math.asin(Math.max(-1, Math.min(1, ty))) / Math.PI;
+    const macro = field.heightOffsetKm + sampleUv(field, u, v) * field.heightScaleKm;
+    // Wind-eroded low latitudes have shallower ridges than the polar caps.
+    const relief = extra === zeroHeight ? 0 : extra(x, y, z) * (0.46 + 0.54 * y * y);
+    return macro + (field.fineEnabled ? fineRelief(x, y, z, field.fineSeed) + relief : 0);
+  };
+  fieldSamplers.set(field, sample);
+  return sample;
 }
 
 export function terrainHeightKm(id, normal) {
   if (!surfaceProfile(id).solid) return 0;
-  const field = terrainHeightField(id);
-  if (!field) return legacyTerrainHeightKm(id, normal);
-  const length = Math.hypot(...normal) || 1;
-  const radial = normal.map(n => n / length);
-  const macro = field.heightOffsetKm + sampleTerrainField(field, terrainMapUv(id, radial)) * field.heightScaleKm;
-  // Preserve the continuous metre-scale game surface. Its zero-mean component
-  // is shared with orbit shaders; it cannot erase or move the macrorelief.
-  return macro + (field.fineEnabled ? legacyTerrainHeightKm(id, radial) - .065 : 0);
+  const length = Math.hypot(normal[0], normal[1], normal[2]) || 1;
+  return unitTerrainSampler(id)(normal[0] / length, normal[1] / length, normal[2] / length);
 }
 
 export function terrainMaxHeightKm(id) {
   if (!surfaceProfile(id).solid) return 0;
   const definition = echoTerrainDefinitions[id] ?? terrainDefinitions[id];
-  return definition ? definition.heightOffsetKm + definition.heightScaleKm + (definition.fineEnabled ? .054 : 0) : .119;
+  // Include all non-negative ridges in swept collision and approach checks.
+  const extra = id === "mann" ? 0.288 : id === "edmunds" ? 0.162 : 0;
+  return definition ? definition.heightOffsetKm + definition.heightScaleKm + (definition.fineEnabled ? .054 + extra : 0) : .119;
 }
 
 /** GPU counterpart of terrainHeightKm; texture bytes/UV transforms are shared. */
 export const canonicalTerrainSampling = /* glsl */ `
+  ${tidalTerrainGLSL}
   uniform sampler2D canonicalHeightMap;
   uniform float canonicalHeightScaleKm, canonicalHeightOffsetKm, canonicalHeightReady;
   uniform float canonicalFineSeed, canonicalFineEnabled;
@@ -192,6 +235,9 @@ export const canonicalTerrainSampling = /* glsl */ `
       * sin(p.y * 1700.0 - canonicalFineSeed) * cos(p.z * 2100.0);
     if (fineWeight > 0.0) fine = sin(p.x * 7200.0 + p.y * 3600.0 + canonicalFineSeed)
       * cos(p.z * 6400.0 - p.y * 3200.0);
+    #if defined(TIDAL_WORLD) && TIDAL_WORLD > 1
+      macroHeight += tidalTerrainKm(p) * (0.46 + 0.54 * p.y * p.y) * fineWeight;
+    #endif
     return macroHeight + canonicalFineEnabled * (broad * 0.045 * broadWeight + fine * 0.009 * fineWeight);
   }
   float canonicalTerrainHeightKm(vec3 worldRadial) {

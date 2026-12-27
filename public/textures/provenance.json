@@ -1022,5 +1022,71 @@
     "width": 4096,
     "height": 2048,
     "sha256": "58a372ab61ec5c520abd49fa6bce14cbe359d54ac3f0ace6408156a0d4a16268"
+  },
+  "miller-8k.jpg": {
+    "source": "scripts/generate-gargantua-textures.cpp",
+    "credit": "Voyager project original procedural artwork (2026)",
+    "license": "CC0-1.0",
+    "kind": "concept",
+    "changes": "Sand banks, tidal fronts and advected foam tracers in a shallow ocean",
+    "processing": "Native spherical 8K, JPEG quality 83, chroma 4:2:0",
+    "width": 8192,
+    "height": 4096,
+    "sha256": "d5a0a56941d5b2926d92f531b5c7322347eeefbe9d1a86f3da1c5caa507f383d"
+  },
+  "miller-4k.jpg": {
+    "source": "scripts/generate-gargantua-textures.cpp",
+    "credit": "Voyager project original procedural artwork (2026)",
+    "license": "CC0-1.0",
+    "kind": "concept",
+    "changes": "Sand banks, tidal fronts and advected foam tracers in a shallow ocean",
+    "processing": "Lanczos-filtered 4K from uncompressed 8K, JPEG quality 83, chroma 4:2:0",
+    "width": 4096,
+    "height": 2048,
+    "sha256": "949bf0378d63627a0222ce55980703093a6f810f07331e178a8dc23e3e838dba"
+  },
+  "mann-8k.jpg": {
+    "source": "scripts/generate-gargantua-textures.cpp",
+    "credit": "Voyager project original procedural artwork (2026)",
+    "license": "CC0-1.0",
+    "kind": "concept",
+    "changes": "Exposed blue ice, pressure fractures and snow-covered bedrock",
+    "processing": "Native spherical 8K, JPEG quality 83, chroma 4:2:0",
+    "width": 8192,
+    "height": 4096,
+    "sha256": "b214dc95b77c4a0c9212a95e1c9870cd5e13ce1f7b277838c4d2f2b030d029c9"
+  },
+  "mann-4k.jpg": {
+    "source": "scripts/generate-gargantua-textures.cpp",
+    "credit": "Voyager project original procedural artwork (2026)",
+    "license": "CC0-1.0",
+    "kind": "concept",
+    "changes": "Exposed blue ice, pressure fractures and snow-covered bedrock",
+    "processing": "Lanczos-filtered 4K from uncompressed 8K, JPEG quality 83, chroma 4:2:0",
+    "width": 4096,
+    "height": 2048,
+    "sha256": "661a39f1d52ad33dc8e44c1a04ce576c303cd9cbfd903d436a56bf28b3946657"
+  },
+  "edmunds-8k.jpg": {
+    "source": "scripts/generate-gargantua-textures.cpp",
+    "credit": "Voyager project original procedural artwork (2026)",
+    "license": "CC0-1.0",
+    "kind": "concept",
+    "changes": "Sedimentary basins, erosion channels, oxidized mesas and pale dunes",
+    "processing": "Native spherical 8K, JPEG quality 83, chroma 4:2:0",
+    "width": 8192,
+    "height": 4096,
+    "sha256": "e66f18cb7a3188dd63e7c778b5b8ffc6cc2d41ca43253d9ccf58fc54b6ff24db"
+  },
+  "edmunds-4k.jpg": {
+    "source": "scripts/generate-gargantua-textures.cpp",
+    "credit": "Voyager project original procedural artwork (2026)",
+    "license": "CC0-1.0",
+    "kind": "concept",
+    "changes": "Sedimentary basins, erosion channels, oxidized mesas and pale dunes",
+    "processing": "Lanczos-filtered 4K from uncompressed 8K, JPEG quality 83, chroma 4:2:0",
+    "width": 4096,
+    "height": 2048,
+    "sha256": "07641ad2b4c7a9812502788a00450aeba054b0b72332b75bde526827545cd8ea"
   }
 }

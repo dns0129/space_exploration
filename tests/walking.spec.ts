@@ -119,6 +119,8 @@ test("落地离舱、徒步和跳跃、近船返舱、暂停与存档恢复均�
     await expect.poll(async () => numeric(await page.locator("#walking-distance").innerText())).toBeGreaterThan(22);
   } finally { await releaseRun(); }
   await expect(page.locator("#flight-land")).toBeDisabled();
+  await expect(page.locator("#flight-land")).toHaveText(/^返舱还差 [\d.]+ m$/);
+  await expect(page.locator("#flight-navigation-summary")).toHaveAttribute("aria-disabled", "true");
   // Flight shortcuts must not move the parked ship or remotely board it.
   for (const code of ["KeyL", "KeyR", "KeyJ", "KeyE"]) await page.keyboard.press(code);
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "walking");

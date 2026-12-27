@@ -11,6 +11,7 @@ import { SATURN_RING_INNER, SATURN_RING_OUTER, saturnRingOptics } from "./saturn
 import { createBlackHoleModel } from "./black-hole-model";
 import { createEchoModel } from "./echo-models";
 import { stellarShader, stellarUniforms } from "./stellar-light";
+import { weatherShader, weatherVolume } from "./weather-volume";
 
 export interface PlanetModel {
   body: CelestialBody;
@@ -349,6 +350,16 @@ const planetFragment = /* glsl */ `
       vec2 spot = vec2(mod(vUv.x-0.22+0.5,1.0)-0.5,vUv.y-0.44)/vec2(0.045,0.035);
       color *= 1.0-(1.0-smoothstep(0.6,1.2,length(spot)))*0.4;
       height = detail*0.001;
+    #elif defined(TIDAL_WORLD)
+      // Match the native maps while the higher-resolution image is streaming.
+      #if TIDAL_WORLD == 1
+        color = mix(vec3(0.012,0.069,0.112), vec3(0.085,0.39,0.44), smoothstep(0.24,0.8,terrain));
+        height = detail*0.001;
+      #elif TIDAL_WORLD == 2
+        color = mix(vec3(0.075,0.19,0.27), vec3(0.79,0.90,0.98), smoothstep(0.1,0.63,ridges*terrain));
+      #else
+        color = mix(vec3(0.23,0.061,0.035), vec3(0.87,0.57,0.35), smoothstep(0.2,0.82,terrain));
+      #endif
     #elif BODY_KIND == 9
       height += crater(vUv,bodyTerrain.y,bodySeed)*0.2;
       color = moonColor*(0.48+terrain*0.7+detail*0.08);
@@ -429,7 +440,31 @@ const planetFragment = /* glsl */ `
     #ifdef BARNARD_ROCK
       nightFloor = 0.0035;
     #endif
-    gl_FragColor = vec4(max(color*(vec3(nightFloor)+irradiance*1.05),vec3(0.0)),1.0);
+    vec3 radiance = color*(vec3(nightFloor)+irradiance*1.05);
+    #ifdef TIDAL_WORLD
+      vec3 eye = normalize(cameraPosition - vWorldPosition);
+      vec3 halfRay = eye + sunDirection;
+      float alignment = clamp(dot(normal,halfRay) * inversesqrt(max(0.0001,dot(halfRay,halfRay))),0.0,1.0);
+      float grazing = pow(1.0-clamp(dot(eye,geometric),0.0,1.0),4.0);
+      float daylight = smoothstep(-0.045,0.15,dot(geometric,sunDirection));
+      // Faint short-wavelength turn at the dark limb as the disk rises.
+      float twilight = smoothstep(-0.44, -0.02, dot(geometric, sunDirection)) * (1.0-daylight);
+      radiance += (vec3(0.003,0.008,0.018) + color * 0.027) * twilight * (0.28 + grazing);
+      vec3 direct = lightTint * stellarEnergy * stellarVisibility * daylight;
+      #if TIDAL_WORLD == 1
+        // The open ocean reflects both the diffuse sky and a narrow strip of
+        // the extended, warm disc. A second lobe models the rougher swell.
+        float sparkle = 1.35*pow(alignment,340.0) + 0.19*pow(alignment,48.0);
+        radiance += direct * (sparkle + vec3(0.064,0.16,0.24)*grazing);
+      #elif TIDAL_WORLD == 2
+        float snow = smoothstep(0.15,0.62,color.b);
+        radiance += direct * (vec3(0.09,0.16,0.25)*pow(alignment,60.0)*(1.0-0.7*snow)
+            + vec3(0.08,0.14,0.21)*grazing*snow);
+      #else
+        radiance += direct*vec3(0.13,0.065,0.036)*grazing;
+      #endif
+    #endif
+    gl_FragColor = vec4(max(radiance,vec3(0.0)),1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #endif
@@ -483,6 +518,25 @@ export const atmosphereFragment = /* glsl */ `
     #include <colorspace_fragment>
   }
 `;
+
+const tidalCloudsFragment = /* glsl */ `
+  ${stellarShader}
+  ${weatherShader}
+  #include <logdepthbuf_pars_fragment>
+  uniform vec3 sunDirection, cloudTint;
+  uniform float uTime, weatherKind;
+  varying vec3 vNormal;
+  void main() {
+    vec3 radial = normalize(vNormal);
+    float cover = weatherCover(radial, weatherKind, uTime);
+    vec3 light = stellarDiffuse(radial, radial, sunDirection);
+    float edge = 1.0-smoothstep(0.03,0.50,cover);
+    vec3 color = cloudTint*(vec3(0.007) + light*(0.96 + 0.24*edge));
+    #include <logdepthbuf_fragment>
+    gl_FragColor = vec4(color,cover);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
 
 const cloudsFragment = /* glsl */ `
   ${stellarShader}
@@ -674,6 +728,7 @@ export function createPlanetModel(
       defines: {
         BODY_KIND: body.kind === "star" ? 7 : body.parentId ? 8 : body.systemId && body.systemId !== "solar" ? body.surfaceStyle === 6 ? 6 : 9 : kinds[body.id as keyof typeof kinds],
         ...(mapOnSurface ? { SURFACE_MAP: 1 } : {}),
+        ...(body.systemId === "black-hole" ? { TIDAL_WORLD: body.id === "miller" ? 1 : body.id === "mann" ? 2 : 3 } : {}),
         ...(body.id === "betelgeuse" ? { RED_SUPERGIANT: 1 } : {}),
         ...(body.id === "barnard-star" ? { BARNARD_RED_DWARF: 1 } : body.systemId === "barnard" ? { BARNARD_ROCK: 1 } : {}),
       },
@@ -744,7 +799,25 @@ export function createPlanetModel(
     group.add(atmosphere);
     model.layers.atmosphere = atmosphere;
   }
-  if (body.id === "venus" || body.id === "neptune") {
+  if (body.systemId === "black-hole" && body.kind === "planet") {
+    const volume = weatherVolume();
+    const clouds = new THREE.Mesh(
+      new THREE.SphereGeometry(1 + (body.id === "edmunds" ? 14 : 8) / body.radiusKm, 128, 96),
+      new THREE.ShaderMaterial({
+        vertexShader: modelVertex, fragmentShader: tidalCloudsFragment,
+        uniforms: {
+          ...stellarUniforms(body.hostStarId), sunDirection: { value: sunDirection }, uTime,
+          atmosphericField: { value: volume },
+          cloudTint: { value: new THREE.Color(body.id === "edmunds" ? "#fdd6b3" : "#e3efff") },
+          weatherKind: { value: body.id === "miller" ? 1 : body.id === "mann" ? 2 : 3 },
+        },
+        transparent: true, depthWrite: false,
+      }),
+    );
+    model.ownedTextures = [volume];
+    model.layers.clouds = clouds;
+    group.add(clouds);
+  } else if (body.id === "venus" || body.id === "neptune") {
     const clouds = new THREE.Mesh(
       new THREE.SphereGeometry(1.007, 128, 96),
       new THREE.ShaderMaterial({

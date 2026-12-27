@@ -49,16 +49,19 @@ export function watchSiteVersion() {
   const visible = () => {
     if (!document.hidden) void check();
   };
+  const restored = (event: PageTransitionEvent) => {
+    if (event.persisted) visible();
+  };
   document.addEventListener("visibilitychange", visible);
   window.addEventListener("focus", visible);
-  window.addEventListener(
-    "pagehide",
-    () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", visible);
-      window.removeEventListener("focus", visible);
-    },
-    { once: true },
-  );
+  window.addEventListener("pageshow", restored);
+  window.addEventListener("pagehide", event => {
+    // BFCache freezes timers and resumes the same document without rerunning this module.
+    if (event.persisted) return;
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", visible);
+    window.removeEventListener("focus", visible);
+    window.removeEventListener("pageshow", restored);
+  });
   void check();
 }

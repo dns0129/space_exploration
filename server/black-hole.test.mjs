@@ -8,10 +8,12 @@ import { world, validateFlightState } from "../shared/flight-state.mjs";
 import { surfaceProfile, terrainHeightField, terrainHeightKm } from "../shared/surface.mjs";
 import { BLACK_HOLE_BODIES, getBody } from "../src/solar-system.ts";
 import { ShipDynamics, emptyInput } from "../src/ship-dynamics.ts";
-import { WalkingDynamics } from "../src/walking-dynamics.ts";
+import { tidalLandingPoint } from "../src/tidal-worlds.ts";
+import { WalkingDynamics, initializeWalkingPhysics } from "../src/walking-dynamics.ts";
 import { createVoyagerServer } from "./server.mjs";
 
 const id = "gargantua";
+const tidalWorlds = ["miller", "mann", "edmunds"];
 const blackHole = world.bodies.find(body => body.id === id);
 const center = new THREE.Vector3(...blackHole.position);
 const radius = ship => ship.position.distanceTo(center);
@@ -28,12 +30,12 @@ const completeWarp = ship => {
   assert.equal(ship.warpPhase, "ready");
 };
 
-test("black-hole navigation shares exactly one non-solid body with the frontend and backend", () => {
+test("black-hole navigation shares a non-solid primary and three landing destinations", () => {
   const system = world.systems.find(system => system.id === "black-hole");
   assert.equal(system.groupId, "black-hole");
   assert.equal(system.primaryStar, id);
-  assert.deepEqual(world.bodies.filter(body => body.systemId === system.id).map(body => body.id), [id]);
-  assert.deepEqual(BLACK_HOLE_BODIES.map(body => body.id), [id]);
+  assert.deepEqual(world.bodies.filter(body => body.systemId === system.id).map(body => body.id), [id, ...tidalWorlds]);
+  assert.deepEqual(BLACK_HOLE_BODIES.map(body => body.id), [id, ...tidalWorlds]);
   assert.equal(blackHole.kind, "black-hole");
   assert.equal(blackHole.atmosphereKm, undefined);
   assert.equal(getBody(id).kind, "black-hole");
@@ -44,6 +46,123 @@ test("black-hole navigation shares exactly one non-solid body with the frontend 
   assert.equal(surfaceProfile(id).gravity, 0, "ordinary near-ground gravity is not a black-hole model");
   assert.equal(terrainHeightField(id), undefined);
   assert.equal(terrainHeightKm(id, [0, 1, 0]), 0);
+});
+
+test("tidal transfers avoid the disk barrier and return to solar space", () => {
+  for (const origin of ["earth", id, ...tidalWorlds]) {
+    for (const destination of origin === "earth" ? tidalWorlds : ["earth", id, ...tidalWorlds]) {
+      if (origin === destination) continue;
+      const ship = new ShipDynamics();
+      ship.jump(origin);
+      ship.target = destination;
+      assert.equal(ship.startWarp(), null, `${origin} → ${destination}`);
+      completeWarp(ship);
+      assert.equal(ship.target, destination);
+      if (destination === id) {
+        // The prescribed 8R observation point on the departure side can be
+        // closer to Miller than the central shadow. Navigation and proximity
+        // are independent, and the target must still prohibit landing.
+        assert(Math.abs(radius(ship) / blackHole.radius - 8) < 1e-10);
+        assert.match(ship.landingBlockReason, /黑洞/);
+        const gap = body => ship.position.distanceTo(new THREE.Vector3(...body.position)) - body.radius;
+        const nearest = ship.activeBodies.reduce((a,b) => gap(a) < gap(b) ? a : b);
+        assert.equal(ship.environment.body.id, nearest.id);
+      } else assert.equal(ship.environment.body.id, destination);
+      assert.equal(ship.systemId, destination === "earth" ? "solar" : "black-hole");
+      if (tidalWorlds.includes(destination)) assert(ship.environment.altitudeKm > ship.environment.body.atmosphereKm);
+    }
+  }
+});
+
+test("all three destinations support the full warp, atmospheric landing, EVA, reload and ascent route", async () => {
+  await initializeWalkingPhysics();
+  for (const target of tidalWorlds) {
+    const ship = new ShipDynamics();
+    ship.target = target;
+    assert.equal(ship.startWarp(), null);
+    completeWarp(ship);
+    assert.equal(ship.startLanding(), null, target);
+    let crossing = false, low = false;
+    const input = emptyInput();
+    for (let i = 0; i < 160 && ship.landingPhase !== "landed"; ++i) {
+      ship.stepPilotFrame([1 / 60, 0.15, 0.48, 1.2][i % 4], input);
+      const env = ship.environment;
+      assert.equal(env.body.id, target);
+      assert(env.groundAltitudeKm > -1e-6);
+      crossing ||= env.atmospheric && !env.lowFlight;
+      low ||= env.lowFlight;
+    }
+    assert(crossing && low, `${target} skipped an approach stage`);
+    assert.equal(ship.landedBody, target);
+    const explorer = new WalkingDynamics(), resumed = new WalkingDynamics();
+    try {
+      assert.equal(explorer.disembark(ship), null);
+      assert(explorer.distanceToShipM < 12, `${target} crew can reboard immediately on a slope`);
+      for (let step = 0; step < 48; ++step) explorer.step(1 / 30, { ...input, strafe: step < 40 ? 1 : 0 });
+      assert(explorer.grounded, target);
+      assert(explorer.distanceToShipM > 12);
+      const save = validateFlightState({ ...ship.snapshot(), walking: explorer.snapshot() });
+      assert.equal(save?.walking?.bodyId, target);
+      const restored = new ShipDynamics();
+      assert(restored.restore(save));
+      resumed.restore(save.walking, restored);
+      assert(resumed.active && resumed.grounded);
+      assert(resumed.bodyRadialM.distanceTo(explorer.bodyRadialM) < 0.01);
+      assert(Math.abs(resumed.distanceToShipM - explorer.distanceToShipM) < 0.01);
+      assert.match(resumed.board(restored), /12 米/);
+      for (let i = 0; i < 90 && resumed.distanceToShipM > 11.5; ++i) resumed.step(1 / 30, { ...input, strafe: -1 });
+      assert.equal(resumed.board(restored), null);
+      assert.equal(restored.takeOff(), null);
+      for (let i = 0; i < 60 && restored.landingPhase === "ascending"; ++i) restored.stepPilotFrame(0.25, input);
+      assert.equal(restored.landingPhase, "manual");
+      assert(restored.environment.groundAltitudeKm >= 2);
+    } finally {
+      explorer.reset();
+      resumed.reset();
+    }
+  }
+});
+
+test("suggested landing sites are level, illuminated and retain the valley or tidal shelf in front of the ship", () => {
+  assert.equal(tidalLandingPoint(id), undefined);
+  for (const [index, target] of tidalWorlds.entries()) {
+    const body = world.bodies.find(b => b.id === target);
+    const meta = getBody(target);
+    const origin = new THREE.Vector3().fromArray(body.position);
+    const up = new THREE.Vector3().fromArray(tidalLandingPoint(target));
+    assert(Math.abs(up.length() - 1) < 1e-12);
+    assert(Math.abs(origin.distanceTo(center) * world.unitsKm - meta.orbitRadiusKm) < 1e-6);
+    const ship = new ShipDynamics();
+    assert.equal(ship.placeOnSurface(target, up.toArray()), null);
+    assert.equal(ship.environment.atmospheric, true);
+    assert.equal(ship.environment.profile.gravity, [12.75,6.34,9.04][index]);
+    const ray = center.clone().sub(ship.position).normalize();
+    const elevation = Math.asin(ray.dot(up));
+    assert(elevation > 0.15 && elevation < 0.2);
+    const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.orientation);
+    assert(ahead.dot(ray.clone().projectOnPlane(up).normalize()) > 0.9999);
+    const right = ahead.clone().cross(up).normalize();
+    const at = (x, y) => terrainHeightKm(target, up.clone().addScaledVector(right, x / meta.radiusKm)
+      .addScaledVector(ahead, y / meta.radiusKm).normalize().toArray());
+    const pad = at(0, 0);
+    assert(Math.abs(ship.environment.groundHeightKm - pad) < 1e-7);
+    for (let i = 0; i < 16; i++) {
+      const r = i * Math.PI / 8;
+      assert(Math.abs(at(0.012*Math.cos(r), 0.012*Math.sin(r)) - pad) < 0.00055, target);
+    }
+    let skyline = 0, side = 0;
+    for (let i = 1; i <= 90; i++) {
+      const distance = 0.04*i;
+      skyline = Math.max(skyline, Math.atan2(at(0,distance)-pad, distance));
+      side = Math.max(side, at(distance, distance) - pad, at(-distance, distance) - pad);
+    }
+    assert(skyline + Math.asin(blackHole.radius/radius(ship)) < elevation, "the disc clears the forward ridge");
+    if (target === "miller") assert(pad < 0.0041 && side < 0.001);
+    else assert(side > 0.08, `${target} has relief visible from the landing site`);
+    assert.equal(ship.takeOff(), null);
+    ship.step(0.1, emptyInput());
+    assert(ship.environment.groundAltitudeKm > 0);
+  }
 });
 
 test("black-hole jumps and warps arrive at 8R, remain outside 6R and can leave for existing systems", () => {
@@ -173,7 +292,8 @@ test("HTTP world and persistence retain black-hole saves across restart and reje
   });
   const serverUrl = () => `http://127.0.0.1:${server.address().port}`;
   const exposed = await (await fetch(serverUrl() + "/api/world")).json();
-  assert.deepEqual(exposed.bodies.filter(body => body.systemId === "black-hole"), [blackHole]);
+  assert.deepEqual(exposed.bodies.filter(body => body.systemId === "black-hole"),
+    world.bodies.filter(body => body.systemId === "black-hole"));
   const cookie = (await fetch(serverUrl() + "/api/flight/save")).headers.get("set-cookie").split(";")[0];
   const ship = new ShipDynamics();
   ship.jump(id);

@@ -953,6 +953,63 @@
         "ascendingNodeDeg": 32,
         "longitudeDeg": 316
       }
+    },
+    {
+      "id": "miller",
+      "systemId": "black-hole",
+      "kind": "planet",
+      "position": [
+        -39.62071650252762,
+        4.461658261139191,
+        35.943210323292305
+      ],
+      "radius": 1.032804897190394,
+      "hostStarId": "gargantua",
+      "orbitRadiusKm": 342000,
+      "orbit": {
+        "inclinationDeg": 7,
+        "ascendingNodeDeg": 95,
+        "longitudeDeg": 138
+      },
+      "atmosphereKm": 134
+    },
+    {
+      "id": "mann",
+      "systemId": "black-hole",
+      "kind": "planet",
+      "position": [
+        73.2222320896333,
+        7.368104031330061,
+        57.75475072687864
+      ],
+      "radius": 0.9292104850102024,
+      "hostStarId": "gargantua",
+      "orbitRadiusKm": 596000,
+      "orbit": {
+        "inclinationDeg": 19,
+        "ascendingNodeDeg": 25,
+        "longitudeDeg": 39
+      },
+      "atmosphereKm": 94
+    },
+    {
+      "id": "edmunds",
+      "systemId": "black-hole",
+      "kind": "planet",
+      "position": [
+        -17.008633005343512,
+        21.099053477068807,
+        -146.31046486923043
+      ],
+      "radius": 1.0689059802228849,
+      "hostStarId": "gargantua",
+      "orbitRadiusKm": 948000,
+      "orbit": {
+        "inclinationDeg": 12,
+        "ascendingNodeDeg": 221,
+        "longitudeDeg": 264
+      },
+      "atmosphereKm": 116
     }
   ],
   "lightYearKm": 9460730472580.8,

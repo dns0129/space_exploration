@@ -2,7 +2,9 @@ import { test, expect } from "@playwright/test";
 import { PNG } from "pngjs";
 
 test("参宿四仅包含恒星，高清表面可观测并能跃迁、恢复和返回太阳系", async ({ page }, info) => {
-  test.setTimeout(180000);
+  // Two full launches, the 8K close-up and two interstellar jumps share
+  // this deadline. Individual action and warp deadlines remain unchanged.
+  test.setTimeout(360_000);
   const errors: string[] = [], textures: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {

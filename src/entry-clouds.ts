@@ -1,5 +1,22 @@
 /** Kilometre-scale local cloud volume. Coordinates stay in the planet's collision frame. */
 export const entryClouds = /* glsl */ `
+  uniform vec3 up, sun, cloudColor;
+  uniform vec4 boundaryAir;
+  uniform float altitude, radius, cloudVolume, cloudScale, cloudCoverage, time, showSolarDisk;
+  // A shallow layer of suspended water, ice or dust. The height and path are
+  // in kilometres. Cap a grazing ray's path at the curved horizon and stop
+  // at any nearer solid surface, with no extra noise lookups or ray steps.
+  vec4 scatterBoundaryAir(vec3 ray, float stopKm) {
+    float elevation = abs(dot(ray,up));
+    float pathKm = min(max(0.0, stopKm - 0.035), 0.058 / (elevation + 0.009));
+    float opacity = (1.0 - exp(-boundaryAir.a * pathKm))
+      * (1.0 - smoothstep(0.08, 0.19, elevation));
+    float forward = max(0.0,dot(ray,sun));
+    forward *= forward;
+    forward *= forward;
+    vec3 tint = vec3(1.0) + vec3(0.36, 0.16, 0.035) * forward * forward;
+    return vec4(boundaryAir.rgb * tint, opacity);
+  }
   #ifndef CLOUD_STEPS
     #define CLOUD_STEPS 8
   #endif
@@ -28,8 +45,8 @@ export const entryClouds = /* glsl */ `
   }
   float entryNoise(vec3 p) { return entryNoiseGradient(p).x; }
   vec4 scatterEntryClouds(vec3 up, float altitude, vec3 ray, float radius,
-      vec3 sunDirection, float time, float cloudScale, float coverage, vec3 cloudTint) {
-    // Two separated decks share one eight-step march: low cumulus is visible
+      vec3 sunDirection, float time, float cloudScale, float coverage, vec3 cloudTint, float stopKm) {
+    // Two separated decks share one march. Low cumulus is visible
     // from the ground, while the higher entry banks retain their spatial depth.
     // The intervening clear air never becomes an opaque white blanket.
     float top = 16.0 * cloudScale, base = 1.6 * cloudScale;
@@ -39,7 +56,9 @@ export const entryClouds = /* glsl */ `
     float d = b * b - c;
     if (d <= 0.0) return vec4(0.0);
     float entry = max(0.0, -b - sqrt(d));
-    float exitPoint = -b + sqrt(d);
+    // On a ground ray, the fragment's distance is the first visible surface.
+    // Clip the interval before distributing samples, including on steep ridges.
+    float exitPoint = min(stopKm, -b + sqrt(d));
     float baseC = (altitude - base) * (2.0 * radius + altitude + base);
     float baseD = b * b - baseC;
     if (baseD > 0.0) {
@@ -72,11 +91,18 @@ export const entryClouds = /* glsl */ `
         // banks use broader weather, but reusing that domain below 6 km made
         // every ray encounter the same dense bank and erased the blue sky.
         if (h < 7.8) p *= 1.6;
-        float weather = entryNoise(p);
+        float weather = showSolarDisk < 0.5 ? weatherNoise(p) : entryNoise(p);
         vec4 billowSample = entryNoiseGradient(p * 3.9 + vec3(17.2, 4.1, 11.8));
         float billow = billowSample.x;
-        // Cheap erosion replaces a third eight-corner noise lookup per step.
-        float wisp = 0.5 + 0.5 * sin(dot(p, vec3(18.7, 4.3, 13.1)) + billow * 7.0);
+        // The volume contains no longitude cut or fixed direction of stripes.
+        // Wind and erosion run in the same continuous frame on approach.
+        float wisp = weatherNoise(p * 10.8 + billow * 2.5);
+        if (showSolarDisk < 0.5) {
+          float curl = weatherNoise(p.zxy * 2.3 + vec3(1.54, 0.38, 8.1));
+          float detail = weatherNoise(p * 24.0 + wisp);
+          billow += (wisp - 0.5) * 0.48 + (detail - 0.5) * 0.2;
+          weather += (curl - 0.5) * 0.26;
+        }
         float localTop = 10.5 + weather * 4.0 + billow;
         float shape = smoothstep(7.8, 8.9, h)
           * (1.0 - smoothstep(localTop - 1.2, localTop, h));
@@ -90,7 +116,8 @@ export const entryClouds = /* glsl */ `
         vec3 radialUp = normalize(point);
         float solarElevation = dot(radialUp, sunDirection);
         float day = smoothstep(-0.13, 0.16, solarElevation);
-        float sunset = exp(-pow((solarElevation + 0.02) * 8.0, 2.0));
+        float sunHeight = (solarElevation + 0.02) * 8.0;
+        float sunset = exp(-sunHeight * sunHeight);
         float topLight = h < 7.8 ? smoothstep(1.6, lowTop, h) : smoothstep(7.8, localTop, h);
         // Rounded density gradients face the star differently on each billow.
         // This optical normal is artistic; no extra shadow ray or texture is used.
@@ -111,7 +138,7 @@ export const entryClouds = /* glsl */ `
 
   // A single thin sheet adds long, broken cirrus strands without another march.
   vec4 scatterHighClouds(vec3 up, float altitude, vec3 ray, float radius,
-      vec3 sunDirection, float time, float cloudScale, float coverage, vec3 cloudTint) {
+      vec3 sunDirection, float time, float cloudScale, float coverage, vec3 cloudTint, float stopKm) {
     float layer = 21.0 * cloudScale;
     float radial = radius + altitude;
     float b = radial * dot(up, ray);
@@ -119,7 +146,7 @@ export const entryClouds = /* glsl */ `
     float d = b * b - c;
     if (d <= 0.0) return vec4(0.0);
     float t = altitude < layer ? -b + sqrt(d) : -b - sqrt(d);
-    if (t <= 0.0 || t > 700.0 * cloudScale || (dot(up, ray) < 0.0 && altitude < layer)) return vec4(0.0);
+    if (t <= 0.0 || t > stopKm || t > 700.0 * cloudScale || (dot(up, ray) < 0.0 && altitude < layer)) return vec4(0.0);
     vec3 point = up * radial + ray * t;
     vec3 p = point * (0.011 / cloudScale) + vec3(time * 0.0002, 0.0, time * 0.0005);
     float weather = entryNoise(p);
@@ -127,9 +154,65 @@ export const entryClouds = /* glsl */ `
     float opacity = smoothstep(0.54, 0.77, weather + coverage) * pow(strand, 5.0) * 0.22;
     float solarElevation = dot(normalize(point), sunDirection);
     float day = smoothstep(-0.13, 0.16, solarElevation);
-    float sunset = exp(-pow((solarElevation + 0.02) * 8.0, 2.0));
+    float sunHeight = (solarElevation + 0.02) * 8.0;
+    float sunset = exp(-sunHeight * sunHeight);
     vec3 color = mix(vec3(0.007, 0.011, 0.021), vec3(0.82, 0.89, 1.0), day);
     color = mix(color, vec3(1.0, 0.52, 0.27) * (0.12 + day * 0.74), sunset * 0.65);
     return vec4(color * cloudTint, opacity);
+  }
+  // At orbital handover, sample the same sphere as the visible cloud shell.
+  // The stable near root also works for steep, near-vertical views at a pole.
+  float projectedWeatherCover(vec3 toTerrainM, float kind) {
+    float layer = kind > 2.5 ? 14.0 : 8.0;
+    float radial = radius + altitude;
+    float stopKm = length(toTerrainM) * 0.001;
+    vec3 ray = toTerrainM / max(stopKm * 1000.0, 0.001);
+    float b = radial * dot(up, ray);
+    float c = (altitude - layer) * (2.0 * radius + altitude + layer);
+    float d = b * b - c;
+    if (b >= 0.0 || d <= 0.0 || c <= 0.0) return 0.0;
+    float hitKm = c / (-b + sqrt(d));
+    if (hitKm > stopKm) return 0.0;
+    return weatherCover(normalize(up * radial + ray * hitKm), kind, time);
+  }
+
+  // One weather field and one radiance calculation for both sides of the
+  // silhouette. The sky has an open ray, terrain supplies a finite endpoint.
+  vec4 scatterViewClouds(vec3 ray, float stopKm) {
+    vec4 cirrus = scatterHighClouds(up, altitude, ray, radius, sun, time, cloudScale, cloudCoverage, cloudColor, stopKm);
+    vec4 cloud = scatterEntryClouds(up, altitude, ray, radius, sun, time, cloudScale, cloudCoverage, cloudColor, stopKm);
+    cirrus.rgb *= lightTint * stellarEnergy * stellarVisibility;
+    cloud.rgb *= lightTint * stellarEnergy * stellarVisibility;
+    cloud.rgb = mix(cirrus.rgb, cloud.rgb, cloud.a / max(cloud.a + cirrus.a * (1.0 - cloud.a), 0.001));
+    cloud.a += cirrus.a * (1.0 - cloud.a);
+    cloud.a *= cloudVolume;
+    // Fade unresolved distant cumulus into mist near a grazing horizon.
+    // Above the layer the camera is looking down and sees the full bank.
+    float lowSky = smoothstep(4.0,11.0,altitude / cloudScale);
+    float grazing = smoothstep(-0.012,0.14,dot(ray,up));
+    cloud.a *= mix(0.06 + 0.94*grazing,1.0,lowSky);
+    if (showSolarDisk < 0.5) {
+      float towardDisk = dot(ray,sun);
+      float forwardScatter = smoothstep(0.76,0.999,towardDisk);
+      cloud.a *= 1.0 - 0.27*forwardScatter - 0.37*smoothstep(0.95,0.996,towardDisk);
+      cloud.rgb += vec3(0.34,0.19,0.09)*forwardScatter*(1.0-cloud.a)*stellarVisibility;
+    }
+    return cloud;
+  }
+`;
+
+/** Runs in the material before tone mapping, only on tidal worlds. */
+export const groundEntryClouds = /* glsl */ `
+  // A short camera-to-rock segment cannot reach the cloud base. Skip it
+  // entirely, including the local contact patch when walking in a valley.
+  float stopKm = groundDistance * 0.001;
+  if (cloudVolume > 0.0 && stopKm > max(0.1, 1.6 * cloudScale - altitude)) {
+    vec3 rayToSurface = (groundPosition - groundCamera) / groundDistance;
+    vec4 cloud = scatterViewClouds(rayToSurface, stopKm);
+    outgoingLight = mix(outgoingLight, cloud.rgb, cloud.a * smoothstep(0.1, 0.25, stopKm));
+  }
+  if (boundaryAir.a > 0.0 && stopKm > 0.035) {
+    vec4 mist = scatterBoundaryAir((groundPosition - groundCamera) / groundDistance, stopKm);
+    outgoingLight = mix(outgoingLight, mist.rgb, mist.a);
   }
 `;

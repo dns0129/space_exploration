@@ -19,7 +19,7 @@ export function createBlackHoleModel(body: CelestialBody): PlanetModel {
     forward: { value: new THREE.Vector3() },
   };
   const surface = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.ShaderMaterial({
-    uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     vertexShader: /* glsl */ `
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -144,7 +144,10 @@ export function createBlackHoleModel(body: CelestialBody): PlanetModel {
         float sourceAngle = acos(clamp(horizontal / max(lensR, 0.001), -1.0, 1.0));
         if (vertical < 0.0) sourceAngle *= mix(1.0, -1.0, smoothstep(0.55, 0.98, inclination));
         vec3 source = sourceR * (diskRight * cos(sourceAngle) - nearDirection * sin(sourceAngle));
-        vec3 lensLight = diskLight(source, normalize(eye - source));
+        // Keep one derivative margin at the edge of each image. Empty rays
+        // need neither the turbulent plasma nor twelve further noise samples.
+        vec3 lensLight = vec3(0.0);
+        if (lensR < 1.85 + 2.0 * aa) lensLight = diskLight(source, normalize(eye - source));
         lensLight *= vertical < 0.0 ? 0.61 : 0.94;
         color += lensLight * lensMask;
         alpha += (1.0 - alpha) * lensMask;
@@ -171,12 +174,13 @@ export function createBlackHoleModel(body: CelestialBody): PlanetModel {
         float stepLength = max(0.0, farT - nearT) / 12.0;
         vec3 emission = vec3(0.0);
         float transmission = 1.0;
-        for (int i = 0; i < 12; i++) {
+        if (volumeVisible > 0.0 && farT > nearT) for (int i = 0; i < 12; i++) {
           float t = nearT + (float(i) + 0.5) * stepLength;
           vec3 hit = eye + ray * t;
           float r = length(hit.xz);
           float thickness = 0.023 + 0.008 * clamp(r / 4.4, 0.0, 1.0);
-          float density = diskMask(r) * exp(-pow(hit.y / thickness, 2.0)) * volumeVisible;
+          float slabHeight = hit.y / thickness;
+          float density = diskMask(r) * exp(-slabHeight * slabHeight);
           // Actual foreground emission alone is allowed across the black core.
           density *= mix(outside, 1.0, step(t, closest));
           float opacity = 1.0 - exp(-density * stepLength * 16.0);
@@ -187,8 +191,10 @@ export function createBlackHoleModel(body: CelestialBody): PlanetModel {
         // Energy-filtered photon ring. Its restrained halo never leaks into the
         // shadow. Foreground plasma can obscure the lensed background image.
         float ringWidth = max(0.007, aa * 0.58);
-        float photon = exp(-pow((b - 1.018) / ringWidth, 2.0)) * 0.007 / ringWidth;
-        float halo = exp(-pow((b - 1.025) / 0.045, 2.0)) * 0.045;
+        float ringDistance = (b - 1.018) / ringWidth;
+        float haloDistance = (b - 1.025) / 0.045;
+        float photon = exp(-ringDistance * ringDistance) * 0.007 / ringWidth;
+        float halo = exp(-haloDistance * haloDistance) * 0.045;
         vec3 ringLight = vec3(1.0, 0.90, 0.72) * (photon * 3.2 + halo) * outside;
         color = (color + ringLight) * transmission + emission;
         float ringOpacity = clamp(photon + halo, 0.0, 1.0) * outside;

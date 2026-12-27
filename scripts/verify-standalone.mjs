@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { PNG } from "pngjs";
 import { verifyBetelgeuseFlight } from "./verify-betelgeuse.mjs";
-import { verifyBlackHoleFlight } from "./verify-black-hole.mjs";
+import { verifyBlackHoleFlight, verifyTidalLanding } from "./verify-black-hole.mjs";
 import { verifyBarnardFlight } from "./verify-barnard.mjs";
 import { verifyEchoRiftFlight } from "./verify-echo-rift.mjs";
 import { verifySurfaceFlight } from "./verify-surface.mjs";
@@ -78,7 +78,7 @@ try {
     "naiad", "thalassa", "despina", "galatea", "larissa", "proteus", "triton", "nereid",
     "alpha-centauri-a", "alpha-centauri-b", "proxima-centauri", "proxima-b", "proxima-c", "proxima-d", "betelgeuse",
     "barnard-star", "barnard-d", "barnard-b", "barnard-c", "barnard-e",
-    "echo-pulsar", "veyl", "echo-thalassa", "cinder", "ruin", "shard", "gargantua",
+    "echo-pulsar", "veyl", "echo-thalassa", "cinder", "ruin", "shard", "gargantua", "miller", "mann", "edmunds",
   ]) {
     if (id === "betelgeuse") await page.locator("#star-system").selectOption("betelgeuse");
     if (id === "barnard-star") await page.locator("#star-system").selectOption("barnard");
@@ -195,10 +195,26 @@ try {
   await verifyStationVisit(page);
   await verifyBridgeEarthShot(page);
   await verifyStarMap(page);
+  await context.close();
+  // Also exercise the exact double-click entry point, with a fresh
+  // browser context that has never had network access or a cached save.
+  const disconnected = await browser.newContext({
+    offline: true, viewport: { width: 900, height: 600 }, reducedMotion: "reduce",
+  });
+  disconnected.setDefaultTimeout(90000);
+  const file = await disconnected.newPage();
+  file.on("pageerror", error => errors.push(error.message));
+  file.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  file.on("request", request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
+  const fileUrl = new URL("../dist-standalone/voyager-warp.html#map=black-hole&orbit=mann", import.meta.url);
+  await file.goto(fileUrl.href, { waitUntil: "load", timeout: 90000 });
+  await expect(file.locator("#star-map")).toHaveAttribute("data-parent", "mann");
+  await verifyTidalLanding(file, "mann", { fromMap: true, reload: true });
+  await disconnected.close();
   assert.deepEqual(errors, []);
   assert.deepEqual(requests, []);
   console.log(
-    "PASS: all 56 destinations including Barnard and black-hole, original and echo-rift galactic skies, interstellar warp, free flight, thrust, warp, camera, terrain landing, takeoff, station docking/interior walking and local save/restore; zero HTTP requests or browser errors.",
+    "PASS: all 59 destinations including Barnard and the three worlds of Gargantua, original and echo-rift galactic skies, interstellar warp, free flight, thrust, warp, camera, terrain landing, takeoff, station docking/interior walking and local save/restore; zero HTTP requests or browser errors.",
   );
 } finally {
   await browser.close();

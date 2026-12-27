@@ -27,6 +27,9 @@ const gas: Parameters = { terrain: [5, 0, 0, 0], weather: [30, 0.7, 0.004, 9], s
 const star: Parameters = { terrain: [5, 0, 0.35, 0], weather: [0, 1.4, 0.008, 20], stretch: [1, 1, 1], ridgeMix: 0.48 };
 
 const presets: Partial<Record<CelestialBody["id"], Partial<Parameters>>> = {
+  miller: { terrain: [3.9, 0, 0.06, 0], weather: [21, 0.84, 0.005, 9], stretch: [0.62, 1.7, 0.7], ridgeMix: 0.12 },
+  mann: { ...ice, terrain: [6.1, 0, 0.62, 0.94], stretch: [1.3, 0.6, 1.1], ridgeMix: 0.78 },
+  edmunds: { terrain: [5.7, 2, 0.48, 0], stretch: [0.68, 1.35, 1.15], ridgeMix: 0.54 },
   sun: { ...star },
   mercury: { terrain: [6.2, 28, 0.42, 0], ridgeMix: 0.42 },
   venus: { ...gas, weather: [38, 1.15, 0.002, 6.5], stretch: [0.45, 2.2, 0.45] },

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { publishMetric } from "./render-metrics";
 
 export type RenderQuality = "standard" | "high" | "ultra";
 
@@ -45,11 +46,23 @@ export class EarthDetail {
     private readonly upload: (texture: THREE.Texture) => void,
     private readonly canvas: HTMLCanvasElement,
   ) {
-    this.uniforms = { detailBlend: { value: new THREE.Vector4() } };
+    this.uniforms = { detailBlend: { value: new THREE.Vector4(0, 0, 0, 0) } };
     for (let i = 0; i < 4; i++) {
       this.uniforms[`detailTile${i}`] = { value: fallback };
       this.uniforms[`detailRect${i}`] = { value: new THREE.Vector4(0, 0, 1 / 8, 1 / 4) };
     }
+  }
+
+  /** Network completion wakes the renderer. Between uploads a paused orbit
+   * only needs to finish a blend or schedule the next missing tile. */
+  needsStep(now: number) {
+    if (!this.desired.length) return false;
+    let missing = false;
+    for (const slot of this.slots) {
+      if (!slot) missing = true;
+      else if (slot.fade < 1) return true;
+    }
+    return missing && !this.pending && now >= this.checkAt;
   }
 
   update(surface: THREE.Mesh | undefined, camera: THREE.Camera, enabled: boolean, delta: number, now: number) {
@@ -73,8 +86,9 @@ export class EarthDetail {
       if (this.slots[i] && !this.desired.includes(this.slots[i]!.key)) this.remove(i);
     }
     this.requestNext(now);
-    this.canvas.dataset.earthDetail = this.slots.filter(Boolean).length ? "16k" : "loading";
-    this.canvas.dataset.earthDetailTiles = this.slots.filter(Boolean).length.toString();
+    const count = this.slots.filter(Boolean).length;
+    publishMetric(this.canvas, "earthDetail", count ? "16k" : "loading");
+    publishMetric(this.canvas, "earthDetailTiles", String(count));
   }
 
   private requestNext(now: number) {
@@ -109,18 +123,19 @@ export class EarthDetail {
     (this.uniforms.detailBlend.value as THREE.Vector4).setComponent(i, 0);
   }
   private clear(publish = true) {
-    this.desired = [];
+    this.desired.length = 0;
     for (let i = 0; i < 4; i++) this.remove(i);
     if (publish) {
-      this.canvas.dataset.earthDetail = "global";
-      this.canvas.dataset.earthDetailTiles = "0";
+      publishMetric(this.canvas, "earthDetail", "global");
+      publishMetric(this.canvas, "earthDetailTiles", "0");
     }
   }
   setFallback(texture: THREE.Texture) {
     this.clear(false);
+    this.checkAt = 0;
     this.fallback = texture;
     for (let i = 0; i < 4; i++) this.uniforms[`detailTile${i}`].value = texture;
   }
-  clearTiles() { this.clear(); }
+  clearTiles() { this.clear(); this.checkAt = 0; }
   dispose() { this.disposed = true; this.clear(false); }
 }

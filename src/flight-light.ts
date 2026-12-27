@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { ShipDynamics } from "./ship-dynamics";
-import { stellarVisibility } from "./stellar-light";
+import { stellarVisibility, type StellarSample } from "./stellar-light";
 
 /** Optical light from the visible star and a velocity-dependent atmospheric bow shock. */
 export class FlightLight {
@@ -51,21 +51,27 @@ export class FlightLight {
   }
 
   update(ship: ShipDynamics, camera: THREE.PerspectiveCamera, sun: THREE.PointLight,
-    ownedVesselId?: string, environment?: ShipDynamics["environment"]) {
+    ownedVesselId?: string, environment?: ShipDynamics["environment"], primary?: StellarSample) {
     camera.updateMatrixWorld();
-    if (!ship.activeBodies.some(body => body.kind === "star")) {
+    const disk = ship.systemId === "black-hole";
+    if (!primary && !disk && !ship.activeBodies.some(body => body.kind === "star")) {
       this.illumination = 0;
       this.mesh.visible = false;
       this.material.uniforms.glow.value = 0;
       this.material.uniforms.entry.value = 0;
       return;
     }
-    this.illumination = this.stellarVisibility(ship, this.origin, sun.position, ownedVesselId);
-    const visibility = this.stellarVisibility(ship, camera.position, sun.position, ownedVesselId);
+    this.illumination = primary?.visibility ?? this.stellarVisibility(ship, this.origin, sun.position, ownedVesselId);
+    this.ray.copy(sun.position).sub(camera.position).normalize();
     this.projected.copy(this.ray).applyQuaternion(this.cameraInverse.copy(camera.quaternion).invert());
-    const visible = visibility > 0 && this.projected.z < 0 && !ship.warping;
-    this.projected.copy(sun.position).project(camera);
-    const onScreen = 1-THREE.MathUtils.smoothstep(Math.max(Math.abs(this.projected.x),Math.abs(this.projected.y)),0.85,1.35);
+    let onScreen = 0, visibility = 0;
+    if (!disk && this.projected.z < 0 && !ship.warping) {
+      this.projected.copy(sun.position).project(camera);
+      onScreen = 1-THREE.MathUtils.smoothstep(Math.max(Math.abs(this.projected.x),Math.abs(this.projected.y)),0.85,1.35);
+      if (onScreen > 0) visibility = camera.position.lengthSq() === 0 ? this.illumination
+        : primary ? stellarVisibility(ship.activeBodies, this.center.copy(ship.position).add(camera.position), primary.body, ownedVesselId)
+        : this.stellarVisibility(ship, camera.position, sun.position, ownedVesselId);
+    }
     const env = environment ?? ship.environment;
     const day = THREE.MathUtils.smoothstep(env.outward.dot(this.ray),-0.1,0.3);
     const atmosphere = env.body.atmosphereKm
@@ -78,7 +84,7 @@ export class FlightLight {
     const uniforms = this.material.uniforms;
     uniforms.sunScreen.value.set(this.projected.x*0.5+0.5,this.projected.y*0.5+0.5);
     uniforms.sunColor.value.copy(sun.color);
-    uniforms.glow.value = visible ? visibility*onScreen*0.1*(1-atmosphere*day*0.65) : 0;
+    uniforms.glow.value = visibility*onScreen*0.1*(1-atmosphere*day*0.65);
     uniforms.entry.value = entry;
     uniforms.time.value = ship.elapsed;
     uniforms.aspect.value = camera.aspect;
@@ -90,7 +96,7 @@ export class FlightLight {
     const distance = this.ray.length();
     this.ray.normalize();
     // The active source is selected by its position, including binary-star systems.
-    const source = ship.activeBodies.find(body => body.kind === "star"
+    const source = ship.activeBodies.find(body => (body.kind === "star" || body.kind === "black-hole")
       && this.center.fromArray(body.position).sub(ship.position).distanceTo(star) < 1e-6);
     const receiver = ship.position.clone().add(origin);
     return stellarVisibility(ship.activeBodies, receiver, source ?? {

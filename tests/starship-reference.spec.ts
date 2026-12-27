@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 test("参考星舰的实体几何、实时仪表与斜顶存档兼容", async ({ page }, info) => {
-  test.setTimeout(360000);
+  test.setTimeout(420000);
   await page.setViewportSize(info.project.name === "mobile" ? { width: 393, height: 700 } : { width: 960, height: 640 });
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -108,6 +108,50 @@ test("参考星舰的实体几何、实时仪表与斜顶存档兼容", async ({
   });
   expect(night.restored).toBe(true);
   expect(night.illumination).toBe(0);
+  const transfers = await page.evaluate(async () => {
+    const scene = (window as any).referenceScene;
+    const pilot = scene.flightState();
+    // TERRA itself is still targeted. A rejected L must leave the pilot aboard.
+    const rejected = !!scene.landFlight() && scene.pilotingStarship;
+    scene.flightBoost = 1;
+    scene.ship.exhaust.scale.z = 2.4;
+    const resumed = scene.restoreFlight({ ...pilot, camera: "chase", stationVisit: undefined, target: "earth" });
+    const idle = { resumed, paused: scene.flightPaused, fov: scene.camera.fov,
+      boost: scene.flightBoost, exhaust: scene.ship.exhaust.scale.z };
+
+    // Build old landed saves with either a pilot or a visitor standing at the helm.
+    const ship = scene.dynamics;
+    ship.placeOnSurface("moon", [1, 0, 0]);
+    const ground = { ...ship.snapshot(), camera: "cockpit", stationVisit: pilot.stationVisit };
+    const parked = () => !scene.aboardStarship && ship.landedBody === "moon" && ship.camera === "chase"
+      && !scene.flightState().stationVisit && !scene.ship.exhaust.visible;
+    const oldPilot = scene.restoreFlight(ground) && parked();
+    const visitor = scene.restoreFlight({ ...ground, stationVisit: { ...pilot.stationVisit, piloting: false } })
+      && scene.inStation && scene.helmAvailable;
+    scene.setFlightPaused(false);
+    const atHelm = (await scene.walkFlight()) === null && parked();
+    scene.setFlightPaused(true);
+
+    // A one-metre manual approach crosses the surface in one physics tick.
+    const metre = ship.scale.metresToUniverseDistance(1);
+    const descent = { ...ground, landedBody: undefined, assist: false,
+      referenceFrame: { kind: "system" }, position: [ground.position[0] + metre, ...ground.position.slice(1)] };
+    const approach = scene.restoreFlight({ ...descent, velocity: [-40 * metre, 0, 0] })
+      && scene.pilotingStarship && ship.landingPhase === "manual";
+    scene.setFlightPaused(false);
+    scene.animateFlight(0.05, performance.now(), 0.05);
+    const manual = parked();
+    // A slow frame with lift held can cover both touchdown and initial ascent.
+    const risingPilot = scene.restoreFlight({ ...descent, velocity: [-120 * metre, 0, 0] }) && scene.pilotingStarship;
+    scene.flightControls.keys.add("KeyR");
+    scene.animateFlight(0.15, performance.now(), 0.15);
+    const takeoff = risingPilot && ship.landingPhase === "ascending" && !scene.aboardStarship && ship.camera === "chase";
+    scene.setFlightPaused(true);
+    return { rejected, idle, oldPilot, visitor, atHelm, approach, manual, takeoff };
+  });
+  expect(transfers).toEqual({ rejected: true,
+    idle: { resumed: true, paused: true, fov: 58, boost: 0, exhaust: 0.42 },
+    oldPilot: true, visitor: true, atHelm: true, approach: true, manual: true, takeoff: true });
   expect(errors).toEqual([]);
   await info.attach("reference-geometry-and-readouts", { body: JSON.stringify({ hull, readouts, oldPose, night }), contentType: "application/json" });
 });

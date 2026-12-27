@@ -1,13 +1,16 @@
 import type { RenderQuality } from "./earth-detail";
 import "./style.css";
+import { helpGuide, showHelpGuide } from "./help-guide";
 import { watchSiteVersion } from "./site-version";
+import { replaceGameRoute } from "./game-route";
 import { FlightInterface } from "./flight-ui";
 import { GraphicsControls } from "./graphics-controls";
 import { PanelLayout } from "./panel-layout";
 import { StarMapInterface } from "./star-map";
-import { MAP_SYSTEMS } from "./star-map-data";
+import { MAP_SYSTEMS, mapPrimary } from "./star-map-data";
 import type { MapSelection } from "./star-map-data";
 import { SolarScene } from "./planet-scene";
+import { tidalLandingPoint } from "./tidal-worlds";
 import { surfaceMapLabel } from "./body-textures";
 import type { SurfacePlacement, View } from "./planet-scene";
 import { surfaceProfile } from "../shared/surface.mjs";
@@ -41,7 +44,6 @@ const icons: Record<string, string> = {
 const icon = (name: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const publicSite = import.meta.env.VITE_PUBLIC_SITE === "true";
-const initialRoute = new URLSearchParams(location.hash.slice(1));
 const readMapRoute = (): MapSelection | undefined => {
   const params = new URLSearchParams(location.hash.slice(1));
   const value = params.get("map");
@@ -112,7 +114,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
     <footer class="footer"><span><i></i><span id="render-status">准备观测系统</span></span><span class="footer-center">探索，始于仰望。</span><span>离舱探索 · 阶段 06 <b>V 0.6</b></span></footer>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-    <dialog id="help-dialog"><form method="dialog"><button class="icon-button dialog-close" aria-label="关闭操作指南">${icon("close")}</button></form><span class="eyebrow">WELCOME ABOARD</span><h2>从地球，望向宇宙。</h2><p class="dialog-intro">观测太阳、八颗行星及其主要卫星，或切换到自由航行驾驶飞船。航行时点击天体导航选择目标，用“对准目标”确定航向，再按 W 出发；按 J 启动跃迁引擎，蓄能后沿航线抵达。</p><dl class="guide"><div><dt>环绕观察</dt><dd>鼠标拖动 / 单指拖动 / 方向键</dd></div><div><dt>拉近与拉远</dt><dd>滚轮 / 双指捏合 / <kbd>+</kbd> <kbd>−</kbd></dd></div><div><dt>暂停星球自转</dt><dd><kbd>空格</kbd></dd></div><div><dt>回到全景</dt><dd><kbd>R</kbd></dd></div><div><dt>操作指南</dt><dd><kbd>H</kbd> / <kbd>Esc</kbd> 关闭</dd></div><div><dt>地表放置</dt><dd>选择“放置飞船”或“放置人物”，再点击星球地表；<kbd>Esc</kbd> 取消</dd></div><div><dt>摄影模式</dt><dd>相机按钮 / <kbd>P</kbd> 隐藏全部界面；<kbd>Enter</kbd> 保存 PNG；<kbd>P</kbd> / <kbd>Esc</kbd> / 双击画面退出，手机可用系统截图，双击画面退出</dd></div></dl><p class="scope-note">太阳、八颗行星和 26 颗主要卫星均可观测；“恒星系统”可切换半人马座 α，访问南门二 A/B、比邻星及比邻星行星，也可前往参宿四红超巨星。参宿四目前仅有恒星，使用 8K 表面艺术示意（紧凑设备使用原生 4K）；恒星无法着陆。巴纳德星系统包含红矮星与 d、b、c、e 四颗已确认短周期行星，轨道尺度与周期参考视向速度观测；行星半径、地表、重力和轨道倾角与方位为概念示意，大气未知。各航区设置各自的星空方向与亮度；银河使用原生 8K 全景（紧凑设备使用 4K）；半人马座恒星与系外行星地表为高清概念示意。点击顶部“自由航行”驾驶飞船：W 前进，S 减速（停稳后倒车），A/D 平移，R/F 升降，Q/E 翻滚，鼠标指向或方向键转向，触屏按住拖动、松手回正，Shift 加速，空格刹车，C 切换视角，J 启动跃迁，L 自动着陆或起飞。接近岩石行星和卫星后可连续下降到程序化地表；着陆后按 L 或 R 起飞，空格或手动操纵中止自动下降。气态与冰巨行星没有可着陆的固体地表。辅助驾驶让速度方向平滑跟随船头。导航目标可以收起，引擎滑条独立放在下方。拖动滑条选择五档目标航速：1–100、100–1000、1000–10,000、10,000–50,000、50,000–150,000 km/s，默认 100 km/s。飞船像《无人深空》一样逐渐加减速，换档或拖动滑条不会瞬间跳速。只有离实际固体地表 10 km 以内时，滑条切换为 1–1000 m/s 的低空引擎；离开后恢复太空航速预设。两种航速分别保存，Shift 增强推力响应，空格可刹停，自动着陆和起飞辅助负责接地减速。航行距离和天体半径按真实公里比例呈现，行星位置采用静态轨道示意，支持简化惯性与实体碰撞；保存与恢复使用服务端或本机存档。</p><p class="walking-guide"><strong>离舱探索：</strong>在固体星球或卫星着陆后，按 <kbd>E</kbd> 或点击“离开飞船”。<kbd>W A S D</kbd> 行走，按住 <kbd>Shift</kbd> 奔跑，<kbd>空格</kbd> 跳跃；鼠标按住拖动或方向键看向，<kbd>C</kbd> 切换第一 / 第三人称。触屏使用移动与视角按钮，刹车按钮会变成“跳跃”，加速按钮变成“奔跑”。低重力下跳得更高、滞空更久，抓地与落地响应也会改变；高重力下跳跃更低、回落更快。仪表显示当地重力、地面 / 腾空状态、步速与距离飞船。飞船在原处等待，靠近并落地后按 <kbd>E</kbd> 或“返回飞船”返舱，再按 <kbd>L</kbd> 起飞；离舱期间无法驾驶、起飞或跃迁。<kbd>H</kbd> 打开本指南并暂停，关闭后点击“继续探索”；存档保留人物与飞船的位置。</p><details class="credits"><summary>影像与素材来源</summary><p>16K 地球日面：NASA Blue Marble；8K 云层和城市夜景：NASA MODIS / VIIRS；8K 地形：GEBCO 08。数据镜像来自 <a href="https://github.com/simon23-12/orbital-botany/tree/c92393f8be6b94f3684399f18e55790c91a8fdb4/assets/earth" target="_blank" rel="noopener noreferrer">orbital-botany</a>，NASA 影像属公共领域，GEBCO 数据可自由使用；近观微纹理为程序化细化，非新增测绘。银河背景、水星、金星云顶、火星、天王星与月球贴图：Solar System Scope（CC BY 4.0）；木星、土星、海王星、木卫一、木卫三、土卫六、土卫七与海卫一：Askaniy Anpilogov、ItzImcool、NASA/JPL-Caltech/USGS、Björn Jónsson 等，收录于 CelestiaContent（CC BY 3.0 / 4.0）；天王星卫星：ItzImcool、Paul Schenk、Ted Stryk（CC BY-SA 4.0）；其余土星卫星、木卫二与木卫四：Paul Schenk、John van Vliet 等，收录于 CelestiaContent；太阳：Ruslan Kabatsayev、NASA/SDO HMI，收录于 Stellarium（CC BY-SA 4.0）。海王星小卫星、海卫二、半人马座恒星与比邻星行星为 cubicApocalypse、MrSpace43、AstroChara、Askaniy Anpilogov 与 Solar System Scope 的高清概念图（CC BY 4.0 / CC BY-SA 4.0 / CC BY 3.0），不是实测照片。参宿四表面为原创程序化 8K / 4K 艺术示意。巴纳德星及四颗行星使用原创原生 8K / 4K 球面概念图（CC0-1.0）；行星参数见 Basant 等（2025）与 NASA 的四行星发现公告。部分影像缩小到 4K 并转换格式，未拍摄半球为示意填补。完整作者、修改、来源与许可见项目 ASSETS.md。</p></details></dialog>
+    ${helpGuide(icon("close"))}
   </div>
 `;
 
@@ -126,7 +128,8 @@ const readBodyHash = (): BodyId => {
 const state = {
   ready: false,
   mode: "observe" as "observe" | "flight",
-  body: readBodyHash(),
+  body: initialMapRoute && initialMapRoute.group !== "solar"
+    ? mapPrimary(initialMapRoute.group) : readBodyHash(),
   paused: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   view: "overview" as View,
   layers: { clouds: true, atmosphere: true, stars: true, rings: true },
@@ -169,16 +172,32 @@ const flight = new FlightInterface(toast, (active, target) => {
   updatePlacementControls();
 });
 panelLayout = new PanelLayout();
-new GraphicsControls();
+new GraphicsControls(() => scene?.retryTextureQuality());
 starMap = new StarMapInterface(() => scene, id => void start(id), id => {
   starMap?.close();
   state.body = id;
   updateBodyInfo(id);
   $<HTMLButtonElement>("#mode-flight").click();
+}, landFromMap);
+
+function landFromMap(id: BodyId) {
+  if (!scene || !state.ready || flight.active || !surfaceProfile(id).solid) return;
+  const normal = tidalLandingPoint(id);
+  if (!normal) return;
+  starMap?.close();
+  state.body = id;
+  updateBodyInfo(id);
+  state.placement = "ship";
+  void placeOnSurface(normal);
+}
+$("#return-star-map").addEventListener("click", () => {
+  if (!state.ready || flight.active || starMap?.active) return;
+  cancelPlacement();
+  starMap?.open({
+    group: getSystemGroup(state.body),
+    parent: getBody(state.body).parentId ?? (starMap.selection.parent === state.body ? state.body : undefined),
+  }, state.body);
 });
-$("#return-star-map").addEventListener("click", () => starMap?.open({
-  group: getSystemGroup(state.body), parent: getBody(state.body).parentId ?? (starMap.selection.parent === state.body ? state.body : undefined),
-}, state.body));
 
 function updatePlacementControls() {
   const solid = surfaceProfile(state.body).solid;
@@ -200,17 +219,20 @@ function cancelPlacement() {
   updatePlacementControls();
 }
 
-function setPhotoMode(active: boolean) {
+function setPhotoMode(active: boolean, restoreFocus = true) {
   if (active && (!state.ready || !scene)) return;
   if (state.photoMode === active) return;
   if (active) {
     cancelPlacement();
-    photoReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Keyboard activation returns to its control. A pointer click should leave
+    // Space available to the scene (brake, jump or toggle orbital motion).
+    photoReturnFocus = restoreFocus && document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach(dialog => dialog.close());
     clearTimeout(toastTimer);
     $("#toast").classList.remove("visible");
   }
   lastPhotoTap = null;
+  scene?.mapView?.cancelPick();
   state.photoMode = active;
   $(".observatory").classList.toggle("photo-mode", active);
   document.body.classList.toggle("photo-mode", active);
@@ -249,11 +271,12 @@ async function savePhoto() {
 
 function updatePause() {
   const blackHole = getBody(state.body).kind === "black-hole";
-  const motion = blackHole ? "光带流动" : "自转";
+  const weather = !blackHole && getBody(state.body).systemId === "black-hole";
+  const motion = blackHole ? "光带流动" : weather ? "云层流动" : "自转";
   const button = $("#pause");
   button.innerHTML = icon(state.paused ? "play" : "pause");
   button.setAttribute("aria-label", `${state.paused ? "继续" : "暂停"}${motion}`);
-  $(".rotation .control-label").innerHTML = blackHole ? "光带流动 <small>FLOW</small>" : "星球自转 <small>ROTATION</small>";
+  $(".rotation .control-label").innerHTML = blackHole ? "光带流动 <small>FLOW</small>" : weather ? "云层流动 <small>WEATHER</small>" : "星球自转 <small>ROTATION</small>";
   $("#speed").setAttribute("aria-label", `${motion}演示速度`);
   $(".interaction-hint").innerHTML = `<span class="mouse-icon"></span> 拖动环绕 <i>·</i> 滚轮缩放 <i>·</i> <kbd>空格</kbd> 暂停${motion}`;
   button.setAttribute("aria-pressed", String(state.paused));
@@ -281,20 +304,24 @@ function setControlsReady(ready: boolean) {
   updatePlacementControls();
 }
 
-function updateBodyInfo(id: BodyId) {
+function syncDestinationSelectors(id: BodyId) {
+  $<HTMLSelectElement>("#star-system").value = getSystemGroup(id);
+  $<HTMLSelectElement>("#satellite-target").value = MOONS.some(moon => moon.id === id) ? id : "";
+}
+
+function updateBodyInfo(id: BodyId, preserveRoute = false) {
   const body = getBody(id);
   const system = getBodySystem(body), group = getSystemGroup(id);
   const isStar = id === "sun" || body.kind === "star";
   $(".planet-info").dataset.systemGroup = group;
   $(".planet-info").dataset.body = id;
-  $<HTMLSelectElement>("#star-system").value = group;
+  syncDestinationSelectors(id);
   $(".satellite-navigation").hidden = group !== "solar";
   $(".planet-rail").setAttribute("aria-label", `${system.name}天体`);
   $(".rail-label").innerHTML = group === "solar" ? "SOLAR<br>SYSTEM" : group === "betelgeuse" ? "BETEL<br>GEUSE" : group === "barnard" ? "BARNARD<br>SYSTEM" : group === "black-hole" ? "BLACK<br>HOLE" : group === "echo-rift" ? "ECHO<br>RIFT" : "ALPHA<br>CENTAURI";
   const destinations = SOLAR_SYSTEM.filter(item => getSystemGroup(item.id) === group).length;
   $(".rail-progress").innerHTML = `<b>${destinations}</b> / ${destinations}`;
   const number = SOLAR_SYSTEM.findIndex((item) => item.id === id);
-  $<HTMLSelectElement>("#satellite-target").value = MOONS.some(moon => moon.id === id) ? id : "";
   const format = (value: number, decimals = 2) =>
     value.toLocaleString("zh-CN", { maximumFractionDigits: decimals });
   $(".planet-info").setAttribute("aria-label", `${body.name}信息`);
@@ -331,6 +358,10 @@ function updateBodyInfo(id: BodyId) {
       : ["地轴倾角", format(body.axialTiltDeg), "°"],
   ];
   if (body.kind === "black-hole") facts.splice(0, 4, ["阴影视觉半径", format(body.radiusKm, 0), "km"], ["渲染模型", "三维盘面 / 透镜艺术近似", ""], ["地表登陆", "不可登陆", ""], ["安全屏障", "6 倍阴影半径", ""]);
+  if (body.systemId === "black-hole" && body.kind === "planet") {
+    facts[1] = ["距暗渊中心", format(body.orbitRadiusKm!, 0), "km"];
+    facts[3] = ["地表重力 · 虚构", format(surfaceProfile(id).gravity), "m/s²"];
+  }
   if (body.kind === "station") facts.splice(0, 4, ["设施跨度", format(body.radiusKm * 2, 0), "km"], ["轨道高度", format((body.orbitRadiusKm ?? 0) - 6371, 0), "km"], ["舰内设施", "驾驶室 / 观测舱", ""], ["停泊与探索", "L 停泊 · WASD 行走", ""]);
   $(".facts").innerHTML = facts
     .map(
@@ -347,7 +378,7 @@ function updateBodyInfo(id: BodyId) {
     `<span>SECTOR ${String(number).padStart(3, "0")}</span><span>${system.name} · ${body.name}</span>`;
   $(".earth-caption").innerHTML = `<i></i><span>${body.caption}</span>`;
   $(".sun-label").hidden = isStar || body.kind === "black-hole";
-  $(".sun-label span").textContent = body.hostStarId ? `${getBody(body.hostStarId).name}光方向` : "太阳光方向";
+  $(".sun-label span").textContent = body.systemId === "black-hole" ? "吸积盘光照方向" : body.hostStarId ? `${getBody(body.hostStarId).name}光方向` : "太阳光方向";
   $("#error-panel h2").textContent = `暂时无法打开${body.name}场景`;
   const nightButton = $('[data-view="night"]');
   nightButton.hidden = isStar;
@@ -387,11 +418,7 @@ function updateBodyInfo(id: BodyId) {
   if (activeButton && bodyStrip) bodyStrip.scrollLeft = activeButton.offsetLeft - bodyStrip.clientWidth / 2 + activeButton.offsetWidth / 2;
   document.title = `远航 VOYAGER · ${body.name}观测站`;
   updatePlacementControls();
-  try {
-    history.replaceState(null, "", `#planet=${id}`);
-  } catch {
-    /* Isolated document previews may restrict history changes. */
-  }
+  if (!preserveRoute) replaceGameRoute(`#planet=${id}`, state.mode);
 }
 
 function showError(message: string) {
@@ -412,7 +439,7 @@ function showError(message: string) {
   scene = undefined;
 }
 
-async function start(id: BodyId = state.body) {
+async function start(id: BodyId = state.body, navigationOnly = false) {
   starMap?.close();
   setPhotoMode(false);
   cancelPlacement();
@@ -420,16 +447,16 @@ async function start(id: BodyId = state.body) {
   const version = ++requestVersion;
   state.body = id;
   state.view = "overview";
-  updateBodyInfo(id);
+  updateBodyInfo(id, navigationOnly);
   setControlsReady(false);
   delete $("#canvas-host").dataset.ready;
   delete $("#canvas-host").dataset.body;
   $("#error-panel").hidden = true;
   $("#loading-overlay").hidden = false;
   $("#loading-progress").style.width = "0%";
-  $("#loading-text").textContent = `正在展开${getBody(id).name} · 0%`;
-  $("#loading-overlay small").textContent =
-    id === "earth" ? "准备高清地表与云层" : "准备天体模型与材质";
+  $("#loading-text").textContent = navigationOnly ? "正在展开航区" : `正在展开${getBody(id).name} · 0%`;
+  $("#loading-overlay small").textContent = navigationOnly ? "准备银河背景与导航"
+    : id === "earth" ? "准备高清地表与云层" : "准备天体模型与材质";
   $("#connection-text").textContent = "正在切换观测天体";
   try {
     const initialScene = !scene;
@@ -446,7 +473,7 @@ async function start(id: BodyId = state.body) {
       $<HTMLSelectElement>("#quality").value = scene.getQuality();
       $<HTMLSelectElement>("#flight-quality").value = scene.getQuality();
     }
-    const shown = await scene.selectBody(id, (percent) => {
+    const shown = navigationOnly ? await scene.prepareNavigation() : await scene.selectBody(id, (percent) => {
       if (version !== requestVersion) return;
       $("#loading-text").textContent =
         `正在展开${getBody(id).name} · ${percent}%`;
@@ -458,13 +485,16 @@ async function start(id: BodyId = state.body) {
       scene.setLayer(layer as Layer, visible);
     scene.setSpeed(Number($<HTMLSelectElement>("#speed").value));
     scene.setQuality($<HTMLSelectElement>("#quality").value as RenderQuality);
-    selectView("overview");
+    if (!navigationOnly) selectView("overview");
     setControlsReady(true);
     $("#loading-overlay").hidden = true;
     $("#connection-text").textContent = `${getBody(id).name}观测在线`;
     $("#render-status").textContent = `${surfaceMapLabel(id)} · 实时 3D 渲染`;
+    if (!navigationOnly && id === "earth" && $("#canvas-host canvas").dataset.earthFallback === "true")
+      toast("高清地球贴图未能完整加载，已使用 2K。可在画质设置中重试。");
     $("#canvas-host").dataset.ready = "true";
     $("#canvas-host").dataset.body = id;
+    return true;
   } catch (error) {
     if (version !== requestVersion) return;
     console.error("Celestial scene initialization failed:", error);
@@ -483,51 +513,35 @@ document.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((button) =>
     if (state.ready) selectView(button.dataset.view as View);
   }),
 );
-document
-  .querySelectorAll<HTMLButtonElement>("button[data-body]")
-  .forEach((button) =>
-    button.addEventListener("click", () => {
-      const id = button.dataset.body as BodyId;
-      if (state.mode === "flight") {
-        state.body = id;
-        updateBodyInfo(id);
-        flight.target(id);
-        return;
-      }
-      if (id === state.body && state.ready) selectView("overview");
-      else void start(id);
-    }),
-  );
+function chooseDestination(id: BodyId) {
+  if (state.mode === "flight") {
+    if (!flight.target(id)) {
+      // Native selects change value before firing their change event.
+      syncDestinationSelectors(state.body);
+      return;
+    }
+    state.body = id;
+    updateBodyInfo(id);
+  } else if (id === state.body && state.ready && !starMap?.active) selectView("overview");
+  else void start(id);
+}
+document.querySelectorAll<HTMLButtonElement>("button[data-body]").forEach(button =>
+  button.addEventListener("click", () => chooseDestination(button.dataset.body as BodyId)),
+);
 $("#star-system").addEventListener("change", (event) => {
   const group = (event.target as HTMLSelectElement).value;
   const id: BodyId = group === "solar" ? "earth" : STAR_SYSTEMS.find(system => system.groupId === group)!.primaryStar as BodyId;
-  if (state.mode === "flight") {
-    state.body = id;
-    updateBodyInfo(id);
-    flight.target(id);
-  } else void start(id);
+  chooseDestination(id);
 });
 $("#satellite-target").addEventListener("change", (event) => {
   const id = (event.target as HTMLSelectElement).value;
-  if (!isBodyId(id)) return;
-  if (state.mode === "flight") {
-    state.body = id;
-    updateBodyInfo(id);
-    flight.target(id);
-  } else void start(id);
+  if (isBodyId(id)) chooseDestination(id);
+  else syncDestinationSelectors(state.body);
 });
 $(".brand").addEventListener("click", (event) => {
   if (publicSite) return;
   event.preventDefault();
-  if (state.mode === "flight") {
-    if (scene?.walking) { toast("请先返回飞船，再选择航行目的地"); return; }
-    flight.target("earth");
-    state.body = "earth";
-    updateBodyInfo("earth");
-    return;
-  }
-  if (state.body === "earth" && state.ready) selectView("overview");
-  else void start("earth");
+  chooseDestination("earth");
 });
 document.querySelectorAll<HTMLButtonElement>("[data-layer]").forEach((button) =>
   button.addEventListener("click", () => {
@@ -549,16 +563,17 @@ if (window.matchMedia("(pointer: coarse)").matches || ((navigator as Navigator &
 $("#quality").addEventListener("change", () => {
   const quality = $<HTMLSelectElement>("#quality").value as RenderQuality;
   scene?.setQuality(quality);
-  toast(quality === "ultra" ? "已切换超清画质，近观自动加载 16K 地表细节" : quality === "high" ? "已切换高清画质" : "已切换标准画质，降低渲染负载");
+  toast(quality === "ultra" ? "已切换超清画质，按设备能力加载高分辨率纹理" : quality === "high" ? "已切换高清画质" : "已切换标准画质，降低渲染负载");
 });
 $("#zoom-in").addEventListener("click", () => scene?.zoom(0.85));
 $("#zoom-out").addEventListener("click", () => scene?.zoom(1.15));
 $("#reset").addEventListener("click", () => selectView("overview"));
-$("#retry").addEventListener("click", () => void start());
-$("#help").addEventListener("click", () => {
+$("#retry").addEventListener("click", () => void restoreRoute());
+function openHelp() {
   if (flight.active) flight.pause(true);
-  $<HTMLDialogElement>("#help-dialog").showModal();
-});
+  showHelpGuide($<HTMLDialogElement>("#help-dialog"), !flight.active ? "observe" : scene?.walking ? "walk" : "flight");
+}
+$("#help").addEventListener("click", openHelp);
 $("#help-dialog").addEventListener("click", (event) => {
   if (event.target === event.currentTarget)
     $<HTMLDialogElement>("#help-dialog").close();
@@ -574,8 +589,8 @@ $("#fullscreen").addEventListener("click", async () => {
 $("#mobile-settings").addEventListener("click", () => {
   panelLayout?.toggleSettings();
 });
-$("#photo-mode").addEventListener("click", () => setPhotoMode(!state.photoMode));
-$("#bridge-earth-shot").addEventListener("click", async () => {
+$("#photo-mode").addEventListener("click", event => setPhotoMode(!state.photoMode, event.detail === 0));
+$("#bridge-earth-shot").addEventListener("click", async event => {
   if (!state.ready || !scene) return;
   if (!flight.active) {
     bridgeShotPending = true;
@@ -588,7 +603,7 @@ $("#bridge-earth-shot").addEventListener("click", async () => {
   if (scene !== activeScene || requestVersion !== version || !flight.active) return;
   const error = flight.showBridgeEarthShot();
   if (error) toast(error);
-  else setPhotoMode(true);
+  else setPhotoMode(true, event.detail === 0);
 });
 for (const kind of ["ship", "person"] as const) {
   $(`#place-${kind}`).addEventListener("click", () => {
@@ -611,6 +626,8 @@ async function placeOnSurface(normal: SurfacePlacement["normal"]) {
   setControlsReady(false);
   $("#loading-overlay").hidden = false;
   $("#loading-overlay small").textContent = "准备地表与探索模型";
+  $("#loading-progress").style.width = "0%";
+  $("#loading-text").textContent = `正在抵达${getBody(state.body).name}`;
   try {
     const ready = await flight.launch(scene, state.body, (percent) => {
       if (version !== requestVersion) return;
@@ -621,6 +638,7 @@ async function placeOnSurface(normal: SurfacePlacement["normal"]) {
     setControlsReady(true);
     $("#loading-overlay").hidden = true;
     $("#canvas-host").dataset.ready = "true";
+    $("#canvas-host").dataset.body = state.body;
     toast(placement.kind === "ship"
       ? "飞船已停放在所选地表 · E 离舱，L 起飞；P 进入摄影"
       : "人物已到达所选地表 · WASD 行走，空格跳跃；P 进入摄影");
@@ -654,7 +672,7 @@ $("#canvas-host").addEventListener("pointerup", (event) => {
     }
     return;
   }
-  if (!state.placement || !state.ready || state.mode !== "observe") return;
+  if (!state.placement || !state.ready || state.mode !== "observe" || starMap?.active) return;
   const normal = scene?.pickSurface(event.clientX, event.clientY);
   if (!normal) { toast("请点击星球表面；可先拖动或缩放寻找位置"); return; }
   void placeOnSurface(normal);
@@ -701,8 +719,7 @@ document.addEventListener("keydown", (event) => {
         event.target.closest("input,select,textarea,dialog")
       )
     ) {
-      flight.pause(true);
-      $<HTMLDialogElement>("#help-dialog").showModal();
+      openHelp();
     }
     return;
   }
@@ -724,7 +741,7 @@ document.addEventListener("keydown", (event) => {
   )
     return;
   if (event.key.toLowerCase() === "h") {
-    $<HTMLDialogElement>("#help-dialog").showModal();
+    openHelp();
     return;
   }
   if (!state.ready) return;
@@ -752,8 +769,9 @@ document.addEventListener("keydown", (event) => {
 });
 window.addEventListener("hashchange", async () => {
   const map = readMapRoute();
-  if (map && state.ready) {
-    if (flight.active) await start(state.body);
+  if (map) {
+    cancelPlacement();
+    if ((flight.active || !state.ready) && !await start(mapPrimary(map.group), true)) return;
     if (state.ready) starMap?.open(map);
     return;
   }
@@ -767,9 +785,9 @@ window.addEventListener("pagehide", () => {
   clearTimeout(toastTimer);
 });
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) void start();
+  if (event.persisted) void restoreRoute();
 });
-let bridgeShotPending = new URLSearchParams(location.search).get("scene") === "bridge-earth";
+let bridgeShotPending = false;
 $("#mode-flight").addEventListener("click", async () => {
   if (!state.ready || !scene || flight.active) return;
   cancelPlacement();
@@ -806,15 +824,23 @@ $("#mode-flight").addEventListener("click", async () => {
 });
 $("#mode-observe").addEventListener("click", async () => {
   if (!state.ready) return;
-  if (flight.active) await start(state.body);
+  if (flight.active && !await start(state.body, true)) return;
   cancelPlacement();
   if (state.ready) starMap?.open({ group: getSystemGroup(state.body), parent: getBody(state.body).parentId }, state.body);
 });
+async function restoreRoute() {
+  const map = readMapRoute();
+  const query = new URLSearchParams(location.search);
+  const observe = new URLSearchParams(location.hash.slice(1)).has("planet");
+  const flightRoute = !map && (query.get("mode") === "flight" || query.get("scene") === "bridge-earth");
+  const body = map && map.group !== "solar" ? mapPrimary(map.group) : readBodyHash();
+  if (!await start(body, !!map || flightRoute || !observe)) return;
+  bridgeShotPending = flightRoute && query.get("scene") === "bridge-earth";
+  if (flightRoute)
+    $<HTMLButtonElement>("#mode-flight").click();
+  else if (map || !observe)
+    starMap?.open(map ?? { group: getSystemGroup(state.body) });
+}
 updatePause();
 watchSiteVersion();
-void start().then(() => {
-  if (state.ready && (bridgeShotPending || new URLSearchParams(location.search).get("mode") === "flight"))
-    $<HTMLButtonElement>("#mode-flight").click();
-  else if (state.ready && (initialMapRoute || !initialRoute.has("planet")))
-    starMap?.open(initialMapRoute ?? { group: getSystemGroup(state.body) });
-});
+void restoreRoute();

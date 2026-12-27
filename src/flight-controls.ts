@@ -72,7 +72,7 @@ export class FlightControls {
       // A toolbar handler can replace the clicked icon/text before bubbling
       // reaches window. The event path retains its original button ancestor.
       const button = e.composedPath().find(node => node instanceof HTMLButtonElement
-        && node.matches("#flight-ui button, #mode-flight")) as HTMLButtonElement | undefined;
+        && node.matches("#flight-ui button, #mode-flight, #focus-hud")) as HTMLButtonElement | undefined;
       if (button && button === document.activeElement) button.blur();
     }) as EventListener);
     on(window, "blur", (() => this.clear()) as EventListener);

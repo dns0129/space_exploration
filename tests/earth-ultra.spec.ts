@@ -4,7 +4,7 @@ import { setObservationSettings } from "./observation-helpers";
 
 test("超清地球近观呈现原生分块细节，切换画质释放分块，航行继续使用高清图层", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop");
-  test.setTimeout(180_000);
+  test.setTimeout(360_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -55,8 +55,14 @@ test("超清地球近观呈现原生分块细节，切换画质释放分块，�
   await expect(page.locator("#flight-altitude")).toHaveText("1,100 km 高度");
   await page.locator("#flight-pause").click();
   await page.locator("#flight-quality").selectOption("ultra");
-  await expect(canvas).toHaveAttribute("data-earth-maps", "8k");
+  await expect(canvas).toHaveAttribute("data-earth-maps", "8k", { timeout: 60_000 });
   await expect(canvas).toHaveAttribute("data-earth-detail-tiles", "4", { timeout: 60_000 });
+  await page.locator("#flight-pause").click();
+  await page.locator("#flight-land").click();
+  await expect(canvas).toHaveAttribute("data-render-mode", "surface", { timeout: 60_000 });
+  await expect(canvas).toHaveAttribute("data-earth-detail-tiles", "0");
+  await expect(canvas).toHaveAttribute("data-earth-detail", "global");
+  await expect(canvas).toHaveAttribute("data-earth-maps", "8k");
   expect(errors).toEqual([]);
 });
 

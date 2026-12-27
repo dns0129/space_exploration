@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { WorldConfig } from '../shared/flight-state.mjs';
-import { sampleSurface } from '../shared/spatial-frame.mjs';
+import { METRES_PER_KILOMETRE, sampleSurface } from '../shared/spatial-frame.mjs';
 import { surfaceProfile } from '../shared/surface.mjs';
+import { groundFallbackShade } from './ground-material.ts';
 import type { BodyId } from './solar-system';
 
 export const PATCH_HALF_EXTENT_M = 48;
@@ -50,7 +51,7 @@ export function buildWalkingTerrain(config: WorldConfig, bodyId: BodyId, radialM
     point.fromArray(sample.surfaceRadialM);
     local.copy(point).sub(center).toArray(renderPositions, offset);
     direction.copy(point).normalize().toArray(renderRadials, offset);
-    color.copy(ground).multiplyScalar(.72 + sample.heightM / 1000 * 3);
+    color.copy(ground).multiplyScalar(groundFallbackShade(sample.heightM / METRES_PER_KILOMETRE));
     if (bodyId === 'earth') color.lerp(tint,.16);
     color.toArray(renderColors,offset);
     point.sub(origin).toArray(vertices,offset);

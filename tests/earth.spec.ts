@@ -4,7 +4,7 @@ import { setObservationSettings } from "./observation-helpers";
 
 test("地球实际渲染，观察控制和图层工作正常", async ({ page }, testInfo) => {
   // Software WebGL needs more time for the denser Earth mesh and additional material layers.
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -148,14 +148,16 @@ test("地球实际渲染，观察控制和图层工作正常", async ({ page }, 
 });
 
 test("贴图加载失败时可见错误，重试后恢复场景", async ({ page }) => {
-  await page.route("**/textures/earth-day.jpg", (route) => route.abort());
+  // A complete outage must also block the compact fallback.
+  const dayImages = /\/textures\/(?:low\/)?earth-day\.jpg(?:\?|$)/;
+  await page.route(dayImages, (route) => route.abort());
   await page.goto("/#planet=earth");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("高清贴图未能完整加载");
   await expect(
     page.getByRole("button", { name: "放大", exact: true }),
   ).toBeDisabled();
-  await page.unroute("**/textures/earth-day.jpg");
+  await page.unroute(dayImages);
   await page.getByRole("button", { name: "重新加载" }).click();
   await expect(page.locator("#canvas-host")).toHaveAttribute(
     "data-ready",
@@ -163,4 +165,28 @@ test("贴图加载失败时可见错误，重试后恢复场景", async ({ page 
   );
   await expect(page.getByRole("alert")).toBeHidden();
   await expect(page.locator("canvas")).toHaveCount(1);
+});
+
+test("高清资源缺失时保留 2K 地球，画质面板可在原场景重试", async ({ page }) => {
+  test.setTimeout(150_000);
+  const day = "**/textures/earth-day.jpg";
+  await page.route(day, route => route.abort());
+  await page.goto("/#planet=earth");
+  const canvas = page.locator("#canvas-host canvas");
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-ready", "true");
+  await expect(canvas).toHaveAttribute("data-earth-maps", "2k");
+  await expect(canvas).toHaveAttribute("data-earth-fallback", "true");
+  await expect(page.getByRole("alert")).toBeHidden();
+  await expect(page.getByRole("button", { name: "放大", exact: true })).toBeEnabled();
+  const before = await canvas.elementHandle();
+  await page.locator(".header-tools [data-open-graphics]").click();
+  await expect(page.locator("#graphics-capabilities")).toContainText("2K 备用贴图");
+  await page.unroute(day);
+  const retry = page.locator("#graphics-retry");
+  await retry.click();
+  await expect(canvas).toHaveAttribute("data-earth-maps", /^(4|8)k$/, { timeout: 60_000 });
+  await expect(canvas).toHaveAttribute("data-earth-fallback", "false");
+  await expect(retry).toBeHidden();
+  expect(await canvas.evaluate((element, previous) => element === previous, before)).toBe(true);
+  await before.dispose();
 });

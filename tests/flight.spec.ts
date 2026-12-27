@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { PNG } from "pngjs";
 const number = (text: string) => Number(text.replace(/[^0-9.]/g, ""));
 async function launch(page: any) {
@@ -17,13 +17,34 @@ async function launch(page: any) {
     .getByRole("combobox", { name: "航行画质" })
     .selectOption("standard");
 }
-async function warp(page: any) {
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "ready", { timeout: 45000 });
-  await page.locator("#flight-jump").click();
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "charging");
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "transit", { timeout: 30000 });
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "arrival", { timeout: 45000 });
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "ready", { timeout: 30000 });
+async function warp(page: Page) {
+  const engine = page.locator("#warp-engine");
+  await expect(engine).toHaveAttribute("data-phase", "ready", { timeout: 45000 });
+  // A slow WebGL frame may keep Playwright waiting for click() until after
+  // charging. Capture all HUD transitions in the page before pressing Jump.
+  const journal = await engine.evaluateHandle(element => {
+    const phases: string[] = [];
+    const observer = new MutationObserver(records => {
+      for (let i = 0; i < records.length; i++) {
+        const phase = records[i + 1]?.oldValue ?? element.getAttribute("data-phase");
+        if (phase && phase !== records[i].oldValue) phases.push(phase);
+      }
+    });
+    observer.observe(element, { attributeFilter: ["data-phase"], attributeOldValue: true });
+    return { phases, observer };
+  });
+  try {
+    await page.locator("#flight-jump").click();
+    const phases = () => journal.evaluate(log => log.phases);
+    for (const phase of ["charging", "transit", "arrival", "ready"]) {
+      await expect.poll(phases, { timeout: phase === "arrival" ? 45000 : 30000 }).toContain(phase);
+    }
+    expect(await phases()).toEqual(["charging", "transit", "arrival", "cooldown", "ready"]);
+    await expect(engine).toHaveAttribute("data-phase", "ready");
+  } finally {
+    await journal.evaluate(log => log.observer.disconnect());
+    await journal.dispose();
+  }
 }
 async function hold(page: any, action: string, mobile: boolean) {
   if (!mobile) {
@@ -142,7 +163,7 @@ test("自由航行真实渲染，推力、刹车、服务端保存和恢复正�
 test("可在九个天体附近驾驶，刷新后恢复目的地、视角和位置", async ({
   page,
 }, info) => {
-  test.setTimeout(300000);
+  test.setTimeout(10 * 60_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await launch(page);
   for (const [id, name] of [

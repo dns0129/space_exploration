@@ -60,7 +60,10 @@ export type BodyId =
   | "cinder"
   | "ruin"
   | "shard"
-  | "gargantua";
+  | "gargantua"
+  | "miller"
+  | "mann"
+  | "edmunds";
 export type SystemId = "solar" | "alpha-centauri" | "proxima-centauri" | "betelgeuse" | "barnard" | "echo-rift" | "black-hole";
 export type SystemGroupId = "solar" | "alpha-centauri" | "betelgeuse" | "barnard" | "echo-rift" | "black-hole";
 export type Layer = "clouds" | "atmosphere" | "stars" | "rings";
@@ -332,6 +335,20 @@ export const EXPLORATION_BODIES: readonly CelestialBody[] = [
     caption: "TERRA STARSHIP / FREE FLIGHT · ALTITUDE 2400 KM · FICTIONAL SCALE", layers: ["stars"],
   },
 ];
+// Store the physical layout only in world.json, shared with navigation and saves.
+// A fixed body frame keeps the height field aligned with the visible ground.
+function tidalWorld(id: "miller" | "mann" | "edmunds", details: Pick<CelestialBody,
+  "name" | "english" | "color" | "orbitalPeriodDays" | "tags" | "description" |
+  "surfaceSeed" | "surfaceStyle" | "atmosphereColor">): CelestialBody {
+  const orbit = worldData.bodies.find(body => body.id === id)!;
+  return {
+    id, systemId: "black-hole", kind: "planet", hostStarId: "gargantua",
+    radiusKm: Math.round(orbit.radius * worldData.unitsKm), orbitRadiusKm: orbit.orbitRadiusKm,
+    axialTiltDeg: 0, flattening: 1, distanceFromSunMillionKm: 0, rotationSpeed: 0,
+    caption: `${details.english} / GARGANTUA · FICTIONAL WORLD`,
+    layers: ["clouds", "atmosphere", "stars"], ...details,
+  };
+}
 export const BLACK_HOLE_BODIES: readonly CelestialBody[] = [{
   id: "gargantua", systemId: "black-hole", kind: "black-hole", name: "暗渊黑洞", english: "GARGANTUA",
   color: "#ffc078", radiusKm: 30000, axialTiltDeg: 0, flattening: 1,
@@ -339,7 +356,26 @@ export const BLACK_HOLE_BODIES: readonly CelestialBody[] = [{
   tags: ["黑洞 · 无固体地表", "引力透镜 · 艺术近似"], caption: "BLACK HOLE / ARTISTIC LENSING",
   description: "中央阴影、细亮光子环与暖金吸积盘。<br>背面光带经简化引力透镜形成上下拱弧。<br>阴影视觉半径 30,000 km，非事件视界实测值；系统距离为虚构。<br>三维盘面与视角相关的解析光带为艺术近似，未进行广义相对论光线追踪。<br>无固体地表；游戏安全屏障在阴影半径的 6 倍处，禁止着陆。",
   layers: ["stars"],
-}];
+},
+  tidalWorld("miller", {
+    name: "米勒星", english: "MILLER", color: "#52cbd4", atmosphereColor: "#92c3d4",
+    surfaceSeed: 631.78, surfaceStyle: 5, orbitalPeriodDays: 1.82,
+    tags: ["潮汐海洋", "浅海着陆"],
+    description: "吸积盘的光掠过浅海，照亮细长的浪脊。<br>在潮坪停靠，离舱涉水，抬头寻找弯曲的金色光带。",
+  }),
+  tidalWorld("mann", {
+    name: "曼恩星", english: "MANN", color: "#c1e4fc", atmosphereColor: "#9dbbe5",
+    surfaceSeed: 734.22, surfaceStyle: 1, orbitalPeriodDays: 4.19,
+    tags: ["冰封世界", "冰川徒步"],
+    description: "薄云下，蓝白色冰盖被深色裂谷切开。<br>沿冰脊行走，感受低重力下更长的腾空时间。",
+  }),
+  tidalWorld("edmunds", {
+    name: "埃德蒙斯星", english: "EDMUNDS", color: "#e3a573", atmosphereColor: "#e9af86",
+    surfaceSeed: 831.05, surfaceStyle: 0, orbitalPeriodDays: 8.39,
+    tags: ["岩漠行星", "峡谷探索"],
+    description: "风把浅色细沙吹过赭红台地，在谷底留下层层波纹。<br>从向阳坡出发，俯瞰古老的沉积盆地。",
+  }),
+];
 export const SOLAR_SYSTEM: readonly CelestialBody[] = [...PRIMARY_BODIES, ...MOONS, ...CENTAURI_BODIES, ...BETELGEUSE_BODIES, ...EXPLORATION_BODIES, ...ECHO_RIFT_BODIES, ...BLACK_HOLE_BODIES, ...BARNARD_BODIES].map(body => ({
   ...body, atmosphereKm: worldData.bodies.find(config => config.id === body.id)?.atmosphereKm,
 }));

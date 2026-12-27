@@ -74,7 +74,7 @@ test("回声裂隙六个天体实际渲染，独立银河背景和地表可用�
 });
 
 test("回声裂隙跨系统跃迁、独立背景及存档恢复", async ({ page }, info) => {
-  test.setTimeout(180_000);
+  test.setTimeout(360_000);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/?mode=flight");

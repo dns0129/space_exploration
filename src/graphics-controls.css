@@ -1,24 +1,86 @@
-#graphics-dialog { box-sizing: border-box; width: min(760px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 24px; border: 1px solid #7ea9c44d; border-radius: 16px; background: linear-gradient(145deg,#172737,#0b1521); color: #c7dbe8; overflow: auto; }
-#graphics-dialog::backdrop { background: #020812b5; backdrop-filter: blur(5px); }
-.graphics-heading { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
-#graphics-dialog h2 { margin: 8px 0; font-size: 24px; letter-spacing: 2px; }
-#graphics-dialog p { font-size: 12px; line-height: 1.7; }
-#graphics-dialog button { padding: 9px 14px; border: 1px solid #91bad03b; border-radius: 7px; background: #a6d4ed10; color: #d8eaf3; cursor: pointer; }
-#graphics-dialog .graphics-close { font-size: 26px; padding: 0; width: 36px; height: 36px; }
-.graphics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
-.graphics-field { display: grid; gap: 7px; align-content: start; padding-bottom: 12px; border-bottom: 1px solid #89b1c41c; font-size: 12px; }
-.graphics-field > span { color: #e2eff7; }
-.graphics-field select { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #91bad035; border-radius: 6px; background: #101d2b; color: #c7dbe8; font: inherit; }
-.graphics-field select:disabled { opacity: .65; }
-.graphics-field small, .graphics-capabilities { color: #8da9bb; font-size: 10px; line-height: 1.7; }
-.graphics-field input { accent-color: #6bc7e6; }
-.graphics-field input[type=range] { width: 100%; margin: 8px 0; }
-.graphics-check { grid-template-columns: 1fr auto; }
+#graphics-dialog {
+  width: min(752px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  margin: auto;
+  padding: 20px 24px;
+  border: 1px solid #8dc8ee42;
+  border-radius: 14px;
+  background: linear-gradient(140deg,#122436,#07121e 80%);
+  color: #d5e6ef;
+  box-shadow: 0 25px 80px #0107108f;
+  overflow: hidden;
+}
+#graphics-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto auto;
+}
+#graphics-dialog::backdrop { background: #020812bb; }
+.graphics-heading { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 14px; }
+.graphics-heading .eyebrow { color: #96e8ff; font: 10px/1.6 monospace; letter-spacing: 1.4px; }
+#graphics-dialog h2 { margin: 5px 0; font-size: 23px; letter-spacing: 2px; font-weight: 500; }
+#graphics-dialog p { font-size: 12px; line-height: 1.6; color: #a4bfd2; margin: 0; }
+#graphics-dialog button {
+  padding: 9px 14px; min-height: 38px; border: 1px solid #91bad046; border-radius: 7px;
+  background: #a6d4ed10; color: #d8eaf3; cursor: pointer; font-size: 13px;
+}
+#graphics-dialog button:hover { border-color: #9eddf580; }
+#graphics-dialog :is(button,select,input):focus-visible { outline: 2px solid #a4ebff; outline-offset: -2px; }
+#graphics-dialog .graphics-close { font-size: 24px; line-height: 1; padding: 0; width: 38px; height: 38px; }
+.graphics-grid {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 14px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #6094b5 transparent;
+  padding: 4px 10px 0 0;
+  scroll-padding-block: 12px;
+}
+.graphics-field { display: grid; gap: 6px; align-content: start; padding: 0 0 10px; border-bottom: 1px solid #89b1c426; font-size: 13px; }
+.graphics-field > span { color: #d7ebf6; }
+.graphics-field select {
+  width: 100%; min-width: 0; min-height: 38px; padding: 7px 10px;
+  border: 1px solid #91bad03d; border-radius: 6px; background: #07131fd9; color: #d1e4ef; font: inherit;
+}
+.graphics-field select:disabled { color: #9bb3c5; }
+.graphics-field small { color: #9eb8cc; font-size: 11px; line-height: 1.6; }
+.graphics-field input { accent-color: #88e1f7; }
+.graphics-field input[type="range"] { width: 100%; margin: 0; min-height: 34px; }
+.graphics-check { grid-template-columns: 1fr auto; align-items: center; }
 .graphics-check small { grid-column: 1 / -1; }
-.graphics-check input { width: 18px; height: 18px; margin: 0; }
-#graphics-scale-value { float: right; color: #77d0e6; }
-.graphics-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 18px; }
+.graphics-check input {
+  appearance: none; width: 38px; height: 22px; margin: 0; padding: 3px;
+  border: 1px solid #79a0b960; border-radius: 12px; background: #132839; cursor: pointer;
+}
+.graphics-check input::after {
+  display: block; content: ""; width: 14px; height: 14px;
+  border-radius: 50%; background: #8daabd;
+}
+.graphics-check input:checked { background: #205777; border-color: #99e8ff85; }
+.graphics-check input:checked::after { background: #a1efff; transform: translateX(16px); }
+@media (forced-colors: active) {
+  .graphics-check input { appearance: auto; }
+  .graphics-check input::after { display: none; }
+}
+#graphics-scale-value { float: right; color: #9aecff; font-variant-numeric: tabular-nums; }
+#graphics-dialog .graphics-capabilities { margin-top: 12px; color: #92afc3; font-size: 11px; }
+#graphics-dialog #graphics-retry { margin-top: 8px; width: 100%; color: #ffdeb4; border-color: #d6aa7390; }
+#graphics-dialog #graphics-retry[hidden] { display: none; }
+.graphics-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 14px; }
+#graphics-dialog .graphics-actions form button { background: #96e8ff; color: #061721; min-width: 108px; font-weight: 600; }
+#graphics-dialog .graphics-actions form button:hover { background: #c9f4ff; }
 [data-open-graphics] { white-space: nowrap; }
-@media (max-width: 540px) { #graphics-dialog { padding: 16px; } .graphics-grid { grid-template-columns: 1fr; gap: 12px; } }
-
-@media (max-width: 440px) { .header .brand span b { display: none; } .header .brand span { font-size: 10px; } .header .main-nav { gap: 8px; } .header .main-nav button { font-size: 9px; } .header .header-tools .icon-button { width: 28px; } }
+@media (max-width: 540px) {
+  #graphics-dialog { padding: 16px; max-height: calc(100dvh - 20px); }
+  .graphics-grid { grid-template-columns: 1fr; gap: 10px; }
+}
+@media (max-height: 540px) {
+  #graphics-dialog { padding: 10px 14px; max-height: calc(100dvh - 14px); }
+  .graphics-heading { margin-bottom: 6px; align-items: center; }
+  #graphics-dialog h2 { font-size: 17px; margin: 0; }
+  .graphics-heading .eyebrow, .graphics-heading p { display: none; }
+  .graphics-actions, #graphics-dialog .graphics-capabilities { margin-top: 6px; }
+  .graphics-grid { gap: 8px 14px; }
+}

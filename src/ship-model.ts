@@ -1,267 +1,265 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { cloneHullFinish } from "./hull-geometry.ts";
+import { ShipPanels } from "./ship-finish.ts";
+import { createExhaust, ENGINE_X, ENGINE_Y } from "./ship-exhaust.ts";
 
 export const SHIP_LENGTH_KM = 10;
-
+type Point = [number, number, number];
+type Paint = Parameters<ShipPanels["add"]>[1];
 type HullSection = { z: number; width: number; top: number; bottom: number };
-const HULL_SECTIONS: HullSection[] = [
-  { z: -0.77, width: 0.009, top: 0.009, bottom: 0.009 },
-  { z: -0.65, width: 0.075, top: 0.055, bottom: 0.05 },
-  { z: -0.45, width: 0.125, top: 0.12, bottom: 0.092 },
-  { z: -0.22, width: 0.17, top: 0.158, bottom: 0.13 },
+const hullSections: HullSection[] = [
+  { z: -0.77, width: 0.018, top: 0.014, bottom: 0.018 },
+  { z: -0.65, width: 0.082, top: 0.068, bottom: 0.05 },
+  { z: -0.45, width: 0.14, top: 0.12, bottom: 0.092 },
+  { z: -0.22, width: 0.177, top: 0.158, bottom: 0.13 },
   { z: 0.05, width: 0.19, top: 0.155, bottom: 0.145 },
   { z: 0.28, width: 0.173, top: 0.13, bottom: 0.135 },
   { z: 0.47, width: 0.133, top: 0.095, bottom: 0.105 },
 ];
 
-/** A panel follows the fuselage curvature, with real gaps between armor plates. */
-function hullPanel(start: HullSection, end: HullSection, angleStart: number, angleEnd: number, inset = 0) {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  const rows = 4, columns = 8;
-  for (let row = 0; row <= rows; row++) {
-    const t = row / rows;
-    const z = THREE.MathUtils.lerp(start.z, end.z, t);
-    const width = THREE.MathUtils.lerp(start.width, end.width, t) + inset;
-    for (let column = 0; column <= columns; column++) {
-      const theta = THREE.MathUtils.lerp(angleStart, angleEnd, column / columns);
-      const vertical = Math.cos(theta);
-      const height = THREE.MathUtils.lerp(vertical >= 0 ? start.top : start.bottom, vertical >= 0 ? end.top : end.bottom, t) + inset;
-      positions.push(Math.sin(theta) * width, vertical * height, z);
-      uvs.push(column / columns, t);
-      if (row < rows && column < columns) {
-        const current = row * (columns + 1) + column;
-        indices.push(current, current + columns + 1, current + 1,
-          current + 1, current + columns + 1, current + columns + 2);
-      }
+/** Each panel joins two elliptical stations. Only angular subdivisions affect
+ * curvature; intermediate rows along these straight generators are redundant. */
+function hullPanel(first: HullSection, last: HullSection, from: number, to: number, inset = 0) {
+  const positions: number[] = [], indices: number[] = [];
+  const columns = inset ? 6 : 40;
+  for (let i = 0; i <= columns; i++) {
+    const theta = THREE.MathUtils.lerp(from, to, i / columns);
+    const vertical = Math.cos(theta);
+    for (const s of [first, last]) {
+      const height = vertical >= 0 ? s.top : s.bottom;
+      positions.push(Math.sin(theta) * (s.width + inset), vertical * (height + inset), s.z);
     }
+    const k = i * 2;
+    if (i < columns) indices.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
 }
 
-/** Original survey ship: layered armor, glazed flight deck and exposed twin ion drives. */
-export function createShip() {
-  const group = new THREE.Group();
-  group.name = "Voyager survey ship";
-  const hull = new THREE.MeshStandardMaterial({ color: "#cbd5d9", metalness: 0.6, roughness: 0.3 });
-  const dark = new THREE.MeshStandardMaterial({ color: "#182632", metalness: 0.78, roughness: 0.36 });
-  const trim = new THREE.MeshStandardMaterial({ color: "#c27c39", metalness: 0.4, roughness: 0.4 });
-  const titanium = new THREE.MeshStandardMaterial({ color: "#647c8c", metalness: 0.92, roughness: 0.22 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: "#123e57", emissive: "#0d3a4a", emissiveIntensity: 0.28,
-    metalness: 0.45, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.08 });
-  const lights = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 1.4, 1.8), toneMapped: false });
-  const warmLights = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.35, 0.12), toneMapped: false });
-  const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const part = (geometry: THREE.BufferGeometry, material: THREE.Material, position = new THREE.Vector3(), rotation = new THREE.Euler(), scale = new THREE.Vector3(1, 1, 1)) => {
-    const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-    flat.applyMatrix4(new THREE.Matrix4().compose(position, new THREE.Quaternion().setFromEuler(rotation), scale));
-    if (flat !== geometry) geometry.dispose();
-    const batch = batches.get(material) ?? [];
-    batch.push(flat);
-    batches.set(material, batch);
-  };
-  const box = (size: number[], position: number[], material: THREE.Material, roll = 0) =>
-    part(new THREE.BoxGeometry(...size as [number, number, number]), material,
-      new THREE.Vector3(...position as [number, number, number]), new THREE.Euler(0, 0, roll));
-  const ring = (radius: number, thickness: number, position: number[], material: THREE.Material) =>
-    part(new THREE.TorusGeometry(radius, thickness, 8, 48), material, new THREE.Vector3(...position as [number, number, number]));
-  const tube = (points: number[][], radius: number, material: THREE.Material) => {
-    const curve = new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point as [number, number, number])));
-    part(new THREE.TubeGeometry(curve, 24, radius, 8, false), material);
-  };
-  const plate = (points: number[][], height: number, material: THREE.Material, bevel = 0.003) => {
-    const shape = new THREE.Shape();
-    points.forEach(([x, z], index) => index ? shape.lineTo(x, z) : shape.moveTo(x, z));
-    shape.closePath();
-    part(new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelEnabled: bevel > 0,
-      bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, steps: 1 }), material,
-    new THREE.Vector3(0, height, 0), new THREE.Euler(Math.PI / 2, 0, 0));
-  };
-
-  // The dark pressure hull remains visible in the physically recessed armor seams.
-  for (let section = 0; section < HULL_SECTIONS.length - 1; section++) {
-    const start = HULL_SECTIONS[section], end = HULL_SECTIONS[section + 1];
-    part(hullPanel(start, end, 0, Math.PI * 2), dark);
+function fuselage(parts: ShipPanels) {
+  for (let section = 0; section < hullSections.length - 1; section++) {
+    const start = hullSections[section], end = hullSections[section + 1];
+    parts.add(hullPanel(start, end, 0, Math.PI * 2), "graphite");
+    const first = { ...start, z: start.z + 0.002 };
+    const last = { ...end, z: end.z - 0.002 };
     for (let sector = 0; sector < 8; sector++) {
-      const gap = 0.019;
-      const first = { ...start, z: start.z + 0.003 };
-      const last = { ...end, z: end.z - 0.003 };
-      part(hullPanel(first, last, sector * Math.PI / 4 + gap, (sector + 1) * Math.PI / 4 - gap, 0.003),
-        sector === 3 || sector === 4 ? titanium : hull);
+      const band = Math.min(sector, 7 - sector);
+      const paint = band === 3 ? "frame" : band === 2 ? "slate"
+        : section === 0 ? "rescue" : band === 1 && section % 2 ? "frost" : "pearl";
+      parts.add(hullPanel(first, last, sector * Math.PI / 4 + 0.015, (sector + 1) * Math.PI / 4 - 0.015, 0.003), paint);
     }
   }
-  box([0.095, 0.027, 0.67], [0, -0.146, -0.005], dark);
-  box([0.036, 0.012, 0.48], [0, -0.165, 0.045], trim);
-  part(new THREE.CircleGeometry(0.134, 48), dark, new THREE.Vector3(0, 0, 0.474), new THREE.Euler(), new THREE.Vector3(1, 0.76, 1));
-  box([0.106, 0.07, 0.02], [0, -0.015, 0.485], titanium);
-  for (let vent = 0; vent < 7; vent++) box([0.092, 0.004, 0.009], [0, -0.043 + vent * 0.011, 0.499], dark);
+  parts.add(new THREE.CircleGeometry(0.018, 16), "frame", [0, 0, -0.77], [0, Math.PI, 0]);
+  parts.box([0.095, 0.027, 0.62], [0, -0.143, 0.025], "frame");
+  parts.box([0.036, 0.012, 0.48], [0, -0.16, 0.045], "rescue");
 
-  // High subdivision glazing and curved structural ribs create a distinct cockpit silhouette.
-  part(new THREE.SphereGeometry(1, 48, 24), glass, new THREE.Vector3(0, 0.172, -0.29),
-    new THREE.Euler(), new THREE.Vector3(0.112, 0.083, 0.238));
-  tube([[0, 0.184, -0.53], [0, 0.237, -0.44], [0, 0.256, -0.29], [0, 0.235, -0.14], [0, 0.183, -0.052]], 0.006, titanium);
+  // A recessed boarding hatch, louvres and clearance lights break up the aft plate.
+  const rearScale: Point = [1, 0.76, 1];
+  parts.add(new THREE.CircleGeometry(0.136, 40), "graphite", [0, -0.004, 0.471], [0, 0, 0], rearScale);
+  parts.add(new THREE.RingGeometry(0.109, 0.134, 40), "frost", [0, -0.004, 0.474], [0, 0, 0], rearScale);
+  parts.add(new THREE.RingGeometry(0.098, 0.108, 32), "frame", [0, -0.004, 0.476], [0, 0, 0], rearScale);
+  parts.box([0.137, 0.081, 0.02], [0, -0.006, 0.485], "steel");
+  parts.box([0.124, 0.067, 0.01], [0, -0.006, 0.497], "graphite");
+  for (let i = 0; i < 5; i++)
+    parts.box([0.109, 0.005, 0.009], [0, -0.03 + i * 0.012, 0.504], "frame", [0.27, 0, 0]);
+  parts.box([0.072, 0.009, 0.006], [0, 0.054, 0.484], "cool");
+
+  // Recessed carbon-fibre canopy sill with a curved anti-glare spine.
+  parts.add(new THREE.SphereGeometry(1, 32, 12), "graphite", [0, 0.127, -0.287],
+    [-0.095, 0, 0], [0.133, 0.072, 0.254]);
+  parts.add(new THREE.SphereGeometry(1, 40, 18), "visor", [0, 0.162, -0.284],
+    [-0.105, 0, 0], [0.114, 0.096, 0.231]);
+  parts.rib([[0, 0.142, -0.515], [0, 0.215, -0.437], [0, 0.259, -0.28],
+    [0, 0.252, -0.16], [0, 0.185, -0.053]], 0.005, "steel");
   for (const side of [-1, 1]) {
-    tube([[side * 0.03, 0.183, -0.52], [side * 0.098, 0.187, -0.43], [side * 0.116, 0.184, -0.28],
-      [side * 0.097, 0.177, -0.13], [side * 0.035, 0.172, -0.06]], 0.008, titanium);
-    tube([[side * 0.036, 0.182, -0.515], [side * 0.096, 0.199, -0.42], [side * 0.115, 0.194, -0.29]], 0.0024, lights);
-    tube([[side * 0.103, 0.189, -0.19], [side * 0.082, 0.236, -0.19], [0, 0.247, -0.19]], 0.005, trim);
-    box([0.011, 0.016, 0.18], [side * 0.16, 0.08, -0.07], trim, side * -0.35);
-    box([0.024, 0.019, 0.046], [side * 0.062, 0.041, -0.595], titanium);
-    box([0.018, 0.013, 0.004], [side * 0.062, 0.043, -0.621], lights);
-  }
+    parts.rib([[0, 0.14, -0.525], [side * 0.099, 0.161, -0.42], [side * 0.121, 0.163, -0.28],
+      [side * 0.105, 0.175, -0.13], [side * 0.034, 0.178, -0.056]], 0.009, "frost");
+    parts.rib([[side * 0.115, 0.177, -0.186], [side * 0.08, 0.232, -0.18],
+      [0, 0.257, -0.175]], 0.006, "brass");
+    parts.box([0.044, 0.032, 0.192], [side * 0.159, 0.07, -0.069], "rescue", [0, 0, -side * 0.36]);
+    parts.box([0.029, 0.022, 0.092], [side * 0.125, 0.134, -0.217], "frame", [0, 0, -side * 0.36]);
+    parts.box([0.019, 0.009, 0.075], [side * 0.13, 0.146, -0.217], "cool");
+    parts.box([0.026, 0.024, 0.074], [side * 0.066, 0.038, -0.589], "frame");
+    parts.box([0.021, 0.012, 0.004], [side * 0.066, 0.039, -0.628], "white");
+    parts.box([0.021, 0.03, 0.015], [side * 0.109, -0.004, 0.483], "rescue");
+    parts.box([0.007, 0.021, 0.006], [side * 0.109, -0.004, 0.494], "hot");
 
-  for (const side of [-1, 1]) {
-    const mirror = (points: number[][]) => points.map(([x, z]) => [side * x, z]);
-    // Separate beveled plates keep the leading edges crisp and seams readable up close.
-    plate(mirror([[0.13, -0.27], [1.0, 0.16], [0.89, 0.39], [0.16, 0.25]]), -0.005, titanium, 0.006);
-    plate(mirror([[0.18, -0.225], [0.596, -0.02], [0.562, 0.21], [0.19, 0.195]]), 0.006, hull);
-    plate(mirror([[0.626, -0.004], [0.967, 0.168], [0.854, 0.346], [0.586, 0.224]]), 0.006, hull);
-    plate(mirror([[0.207, 0.224], [0.571, 0.236], [0.837, 0.355], [0.3, 0.26]]), 0.005, dark, 0.001);
-    plate(mirror([[0.641, 0.13], [0.905, 0.205], [0.872, 0.295], [0.62, 0.214]]), 0.011, trim, 0.001);
-    box([0.042, 0.029, 0.218], [side * 0.966, 0.008, 0.152], dark);
-    box([0.015, 0.009, 0.118], [side * 0.967, 0.028, 0.151], lights);
-    box([0.30, 0.048, 0.10], [side * 0.30, -0.008, 0.105], dark);
-    for (let vent = 0; vent < 8; vent++) {
-      box([0.106, 0.005, 0.009], [side * 0.31, 0.026, 0.021 + vent * 0.024], titanium);
-      box([0.052, 0.004, 0.01], [side * 0.72, 0.014, 0.07 + vent * 0.015], dark);
-    }
-    // Flush fasteners and service hatches are geometry rather than painted dots.
-    for (const [x, z] of [[0.23, -0.15], [0.35, -0.09], [0.6, 0.075], [0.81, 0.155], [0.82, 0.29]]) {
-      part(new THREE.CylinderGeometry(0.005, 0.005, 0.003, 10), titanium, new THREE.Vector3(side * x, 0.013, z));
-    }
-    box([0.055, 0.007, 0.047], [side * 0.27, 0.015, -0.11], dark);
-    box([0.041, 0.008, 0.032], [side * 0.27, 0.018, -0.11], titanium);
-
-    const engineX = side * 0.49;
-    const engineY = 0.025;
-    part(new THREE.CylinderGeometry(0.083, 0.112, 0.65, 48, 6, true), hull,
-      new THREE.Vector3(engineX, engineY, 0.165), new THREE.Euler(-Math.PI / 2, 0, 0));
-    // Front intake: recessed center, concentric casing and twelve turbine vanes.
-    ring(0.079, 0.006, [engineX, engineY, -0.164], titanium);
-    part(new THREE.CircleGeometry(0.071, 48), dark, new THREE.Vector3(engineX, engineY, -0.162), new THREE.Euler(0, Math.PI, 0));
-    for (let blade = 0; blade < 12; blade++) {
-      const angle = blade * Math.PI / 6;
-      box([0.012, 0.034, 0.008], [engineX + Math.sin(angle) * 0.041, engineY + Math.cos(angle) * 0.041, -0.171], titanium, -angle + 0.4);
-    }
-    part(new THREE.SphereGeometry(0.021, 20, 12), dark, new THREE.Vector3(engineX, engineY, -0.176), new THREE.Euler(), new THREE.Vector3(1, 1, 0.7));
-    for (const z of [-0.08, 0.15, 0.365]) ring(0.091 + (z + 0.08) * 0.034, 0.005, [engineX, engineY, z], titanium);
-    for (let rail = 0; rail < 8; rail++) {
-      const angle = rail * Math.PI / 4;
-      box([0.013, 0.018, 0.21], [engineX + Math.sin(angle) * 0.094, engineY + Math.cos(angle) * 0.094, 0.225], dark, -angle);
-    }
-    // Open nozzle, heat shields, internal copper coils and a luminous ion throat.
-    part(new THREE.CylinderGeometry(0.105, 0.103, 0.12, 48, 1, true), dark,
-      new THREE.Vector3(engineX, engineY, 0.505), new THREE.Euler(Math.PI / 2, 0, 0));
-    ring(0.104, 0.009, [engineX, engineY, 0.568], titanium);
-    ring(0.081, 0.008, [engineX, engineY, 0.536], trim);
-    ring(0.055, 0.006, [engineX, engineY, 0.54], lights);
-    part(new THREE.CircleGeometry(0.051, 48), lights, new THREE.Vector3(engineX, engineY, 0.532));
-    for (let fin = 0; fin < 12; fin++) {
-      const angle = fin * Math.PI / 6;
-      box([0.01, 0.028, 0.09], [engineX + Math.sin(angle) * 0.107, engineY + Math.cos(angle) * 0.107, 0.505], titanium, -angle);
-    }
-    const fin = new THREE.Shape();
-    fin.moveTo(-0.105, 0); fin.lineTo(0.035, 0.19); fin.lineTo(0.15, 0.075); fin.lineTo(0.15, 0); fin.closePath();
-    part(new THREE.ExtrudeGeometry(fin, { depth: 0.018, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.003, bevelSegments: 2 }), hull,
-      new THREE.Vector3(engineX + 0.009, 0.11, 0.235), new THREE.Euler(0, -Math.PI / 2, 0));
-    box([0.008, 0.016, 0.066], [engineX, 0.267, 0.269], trim);
-    box([0.036, 0.043, 0.08], [side * 0.133, 0.12, 0.282], titanium, side * 0.22);
-    box([0.013, 0.008, 0.04], [side * 0.145, 0.151, 0.279], lights);
-    part(new THREE.SphereGeometry(0.008, 16, 10), side < 0 ? warmLights : lights, new THREE.Vector3(side * 0.984, 0.025, 0.181));
+    // Raised shoulder fairings and two long service rails trace the fuselage taper.
+    parts.box([0.049, 0.043, 0.306], [side * 0.106, 0.111, 0.157], "frame", [0.08, -side * 0.06, -side * 0.3]);
+    parts.box([0.026, 0.012, 0.217], [side * 0.112, 0.134, 0.142], "rescue", [0.08, -side * 0.06, -side * 0.3]);
+    parts.box([0.024, 0.014, 0.032], [side * 0.107, 0.126, 0.28], "cool", [0.08, 0, -side * 0.3]);
   }
-  // Hundreds of static parts still become just seven material batches.
-  for (const [material, geometries] of batches) {
-    const merged = mergeGeometries(geometries)!;
-    geometries.forEach(geometry => geometry.dispose());
-    const mesh = new THREE.Mesh(merged, material);
-    mesh.name = "Merged ship armor and hardware";
-    group.add(mesh);
-  }
-  const hullBounds = new THREE.Box3().setFromObject(group);
-  const hullLength = hullBounds.max.z - hullBounds.min.z;
+  parts.box([0.139, 0.034, 0.356], [0, 0.137, 0.174], "graphite", [0.102, 0, 0]);
+  for (let i = 0; i < 9; i++)
+    parts.box([0.116, 0.015, 0.021], [0, 0.173 - i * 0.0035, 0.039 + i * 0.034], "steel", [0.35, 0, 0]);
+  parts.box([0.039, 0.02, 0.413], [0, 0.166, 0.16], "ivory", [0.104, 0, 0]);
+  parts.box([0.016, 0.005, 0.23], [0, 0.181, 0.131], "rescue", [0.104, 0, 0]);
+  parts.box([0.09, 0.035, 0.081], [0, 0.113, 0.382], "rescue", [0.14, 0, 0]);
+}
 
-  const exhaust = new THREE.Group();
-  exhaust.name = "Layered ion exhaust";
-  exhaust.position.z = 0.565;
-  // View-dependent soft edges avoid the opaque triangular appearance of a solid cone.
-  const makePlume = (radius: number, length: number, core: boolean) => {
-    const geometries: THREE.BufferGeometry[] = [];
-    for (const side of [-1, 1]) {
-      const flame = new THREE.ConeGeometry(radius, length, 32, 12, true).toNonIndexed();
-      flame.rotateX(Math.PI / 2).translate(side * 0.49, 0.025, length / 2);
-      geometries.push(flame);
-    }
-    const geometry = mergeGeometries(geometries)!;
-    geometries.forEach(part => part.dispose());
-    const material = new THREE.ShaderMaterial({
-      uniforms: { core: { value: Number(core) } },
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide, toneMapped: false,
-      vertexShader: `
-        varying vec2 vUv;
-        varying vec3 vNormal;
-        varying vec3 vView;
-        void main() {
-          vUv = uv;
-          vec4 view = modelViewMatrix * vec4(position, 1.0);
-          vNormal = normalize(normalMatrix * normal);
-          vView = -view.xyz;
-          gl_Position = projectionMatrix * view;
-        }
-      `,
-      fragmentShader: `
-        uniform float core;
-        varying vec2 vUv;
-        varying vec3 vNormal;
-        varying vec3 vView;
-        void main() {
-          float facing = pow(abs(dot(normalize(vNormal), normalize(vView))), 0.7);
-          float envelope = pow(1.0 - vUv.y, 1.5) * smoothstep(0.0, 0.025, vUv.y);
-          float diamonds = 0.75 + 0.25 * pow(0.5 + 0.5 * cos(vUv.y * 48.0), 6.0);
-          vec3 blue = mix(vec3(0.05, 0.38, 1.1), vec3(0.38, 1.25, 1.9), core);
-          vec3 color = mix(blue, vec3(0.65, 1.3, 1.9), pow(1.0 - vUv.y, 5.0));
-          gl_FragColor = vec4(color, envelope * facing * diamonds * mix(0.42, 0.86, core));
-        }
-      `,
-    });
-    exhaust.add(new THREE.Mesh(geometry, material));
+function wing(parts: ShipPanels, side: number) {
+  const plate = (points: number[][], y: number, paint: Paint, depth = 0.015, bevel = 0.002) =>
+    parts.panel(points.map(([x, z]) => [side * x, z]), paint, depth, [0, y, 0], [Math.PI / 2, 0, 0], bevel);
+  plate([[0.12, -0.304], [0.98, 0.105], [0.999, 0.20], [0.909, 0.405],
+    [0.655, 0.348], [0.54, 0.287], [0.142, 0.302]], -0.005, "frame", 0.039, 0.006);
+  plate([[0.145, -0.27], [0.438, -0.131], [0.429, 0.211], [0.16, 0.258]], 0.018, "pearl", 0.029);
+  plate([[0.169, -0.243], [0.387, -0.135], [0.302, -0.073], [0.171, -0.128]], 0.022, "frost", 0.005, 0.001);
+  plate([[0.16, 0.272], [0.424, 0.222], [0.419, 0.281], [0.175, 0.284]], 0.008, "slate");
+  // Split outboard flaps, registration stripes and navigation pods.
+  plate([[0.56, -0.064], [0.965, 0.132], [0.888, 0.274], [0.561, 0.198]], 0.011, "pearl", 0.021);
+  plate([[0.604, 0.218], [0.898, 0.287], [0.87, 0.375], [0.659, 0.324], [0.605, 0.293]], 0.009, "frost");
+  plate([[0.688, 0.002], [0.814, 0.062], [0.767, 0.245], [0.646, 0.216]], 0.016, "rescue", 0.004, 0.001);
+  plate([[0.826, 0.068], [0.849, 0.079], [0.802, 0.254], [0.779, 0.248]], 0.016, "slate", 0.004, 0);
+  plate([[0.644, 0.233], [0.764, 0.261], [0.743, 0.342], [0.66, 0.321], [0.625, 0.303]], 0.013, "rescue", 0.004, 0);
+  plate([[0.708, 0.057], [0.769, 0.164], [0.72, 0.14], [0.671, 0.169]], 0.019, "ivory", 0.003, 0);
+  plate([[0.916, 0.087], [0.985, 0.125], [1.002, 0.225], [0.921, 0.422],
+    [0.854, 0.395], [0.912, 0.225]], 0.026, "graphite", 0.059);
+  parts.box([0.032, 0.044, 0.232], [side * 0.953, 0.021, 0.206], "steel", [0, -side * 0.20, 0]);
+  parts.box([0.02, 0.015, 0.163], [side * 0.954, 0.048, 0.199], side < 0 ? "port" : "starboard", [0, -side * 0.2, 0]);
+  parts.box([0.035, 0.012, 0.024], [side * 0.895, 0.015, 0.403], "white", [0, -side * 0.2, 0]);
+  parts.box([0.08, 0.013, 0.026], [side * 0.28, -0.013, 0.291], "cool");
+  // The graphite radiator bed sits in the wing root, below parallel metal fins.
+  parts.box([0.145, 0.018, 0.222], [side * 0.302, 0.024, 0.108], "graphite");
+  for (let vent = 0; vent < 8; vent++) {
+    parts.box([0.12, 0.012, 0.012], [side * 0.302, 0.036, 0.022 + vent * 0.024], "steel", [0.35, 0, 0]);
+  }
+  for (const [x, z] of [[0.23, -0.15], [0.35, -0.109], [0.611, 0.045], [0.866, 0.153], [0.818, 0.318]]) {
+    parts.add(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 6), "frame", [side * x, x < 0.46 ? 0.024 : z > 0.3 ? 0.013 : 0.015, z]);
+  }
+}
+
+function drive(parts: ShipPanels, side: number) {
+  const x = side * ENGINE_X, y = ENGINE_Y;
+  const center: Point = [x, y, 0];
+  // Lipped intake, recessed turbine and a four-stage ceramic nacelle.
+  parts.sleeve(center, [[0.067, -0.13], [0.079, -0.171], [0.087, -0.17],
+    [0.1, -0.106], [0.112, 0.404], [0.1, 0.507]], "frame");
+  parts.ring(0.083, 0.006, [x, y, -0.17], "steel");
+  parts.add(new THREE.CircleGeometry(0.071, 32), "graphite", [x, y, -0.133], [0, Math.PI, 0]);
+  for (let blade = 0; blade < 12; blade++) {
+    const a = blade * Math.PI / 6;
+    parts.box([0.009, 0.047, 0.012], [x + Math.sin(a) * 0.044, y + Math.cos(a) * 0.044, -0.142],
+      "steel", [0, 0, -a + 0.38]);
+  }
+  parts.add(new THREE.SphereGeometry(1, 12, 8), "brass", [x, y, -0.149], [0, 0, 0], [0.023, 0.023, 0.025]);
+  parts.sleeve(center, [[0.09, -0.164], [0.099, -0.14], [0.104, -0.08]], "rescue");
+  parts.sleeve(center, [[0.104, -0.072], [0.108, -0.06], [0.112, 0.055], [0.109, 0.069]], "ivory");
+  parts.sleeve(center, [[0.109, 0.079], [0.114, 0.088], [0.118, 0.315], [0.11, 0.326]], "frost");
+  parts.sleeve(center, [[0.11, 0.338], [0.122, 0.354], [0.123, 0.421], [0.112, 0.43]], "pearl");
+  parts.ring(0.115, 0.006, [x, y, 0.095], "steel");
+  for (let rail = 0; rail < 8; rail++) {
+    const angle = rail * Math.PI / 4;
+    parts.box([0.021, 0.013, 0.181], [x + Math.sin(angle) * 0.115, y + Math.cos(angle) * 0.115, 0.209],
+      "slate", [0, 0, -angle]);
+  }
+  // Inward-facing bell folds back to the luminous throat. The outer turbine
+  // shroud is segmented, with a narrow amber inspection band under each lip.
+  parts.sleeve(center, [[0.104, 0.404], [0.113, 0.443], [0.106, 0.561],
+    [0.095, 0.568], [0.076, 0.519], [0.05, 0.506]], "graphite");
+  parts.ring(0.107, 0.008, [x, y, 0.463], "brass");
+  parts.ring(0.104, 0.009, [x, y, 0.568], "steel");
+  // The emissive throat lives in the exhaust pass. With the engines shut
+  // down the aperture, igniter and heat-stained inner lip remain visible.
+  parts.ring(0.082, 0.005, [x, y, 0.54], "brass");
+  parts.add(new THREE.CircleGeometry(0.076, 32), "graphite", [x, y, 0.521]);
+  parts.add(new THREE.RingGeometry(0.044, 0.056, 32), "frame", [x, y, 0.522]);
+  parts.add(new THREE.RingGeometry(0.019, 0.029, 24), "steel", [x, y, 0.523]);
+  parts.add(new THREE.CircleGeometry(0.011, 16), "brass", [x, y, 0.524]);
+  for (let fin = 0; fin < 12; fin++) {
+    const angle = fin * Math.PI / 6;
+    parts.box([0.028, 0.02, 0.096], [x + Math.sin(angle) * 0.113, y + Math.cos(angle) * 0.113, 0.498],
+      fin % 3 === 0 ? "steel" : "frame", [0, 0, -angle]);
+    parts.box([0.018, 0.012, 0.004], [x + Math.sin(angle) * 0.113, y + Math.cos(angle) * 0.113, 0.546],
+      fin % 3 === 0 ? "hot" : "brass", [0, 0, -angle]);
+  }
+  // Outward-canted twin tails maintain a legible silhouette from directly aft.
+  const fin = (points: number[][], width: number, paint: Paint) => {
+    const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
+    const profile = new THREE.ExtrudeGeometry(shape, { depth: width, bevelEnabled: false });
+    profile.translate(0, 0, -width / 2).rotateY(-Math.PI / 2);
+    parts.add(profile, paint, [x, 0.121, 0.226], [0, 0, -side * 0.43]);
   };
-  makePlume(0.09, 0.83, false);
-  makePlume(0.046, 0.62, true);
-  group.add(exhaust);
+  fin([[-0.157, 0], [0.038, 0.191], [0.142, 0.191], [0.173, 0.032], [0.136, 0]], 0.024, "frame");
+  fin([[-0.112, 0.019], [0.039, 0.17], [0.122, 0.17], [0.152, 0.024]], 0.03, "pearl");
+  fin([[0.003, 0.131], [0.044, 0.175], [0.126, 0.175], [0.136, 0.131]], 0.033, "rescue");
+  fin([[0.052, 0.078], [0.074, 0.097], [0.149, 0.097], [0.155, 0.078]], 0.034, "slate");
+  parts.box([0.012, 0.009, 0.071], [x + side * 0.081, 0.298, 0.314], "cool", [0, 0, -side * 0.43]);
+}
 
+function landingGear(parts: ShipPanels) {
   const gear = new THREE.Group();
   gear.name = "Hydraulic landing gear";
-  const gearBatches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const gearPart = (geometry: THREE.BufferGeometry, material: THREE.Material, position: number[], rotation = new THREE.Euler()) => {
-    const flat = geometry.index ? geometry.toNonIndexed() : geometry;
-    flat.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...position as [number, number, number]), new THREE.Quaternion().setFromEuler(rotation), new THREE.Vector3(1, 1, 1)));
-    if (flat !== geometry) geometry.dispose();
-    const batch = gearBatches.get(material) ?? [];
-    batch.push(flat); gearBatches.set(material, batch);
-  };
   for (const [x, z] of [[-0.42, 0.15], [0.42, 0.15], [0, -0.4]]) {
-    gearPart(new THREE.BoxGeometry(0.068, 0.047, 0.084), dark, [x, -0.12, z]);
-    gearPart(new THREE.CylinderGeometry(0.024, 0.027, 0.12, 20), titanium, [x, -0.185, z]);
-    gearPart(new THREE.CylinderGeometry(0.013, 0.013, 0.145, 20), trim, [x, -0.29, z]);
-    gearPart(new THREE.CylinderGeometry(0.031, 0.031, 0.025, 20), dark, [x, -0.255, z]);
-    gearPart(new THREE.BoxGeometry(0.118, 0.027, 0.154), titanium, [x, -0.38, z]);
-    gearPart(new THREE.BoxGeometry(0.092, 0.01, 0.124), dark, [x, -0.398, z]);
-    for (const side of [-1, 1]) gearPart(new THREE.CylinderGeometry(0.007, 0.007, 0.15, 12), titanium,
-      [x + side * 0.021, -0.28, z], new THREE.Euler(0, 0, side * 0.18));
+    parts.box([0.079, 0.109, 0.094], [x, -0.1, z], "frame");
+    parts.add(new THREE.CylinderGeometry(0.029, 0.032, 0.105, 12), "steel", [x, -0.19, z]);
+    parts.add(new THREE.CylinderGeometry(0.019, 0.019, 0.149, 12), "brass", [x, -0.294, z]);
+    parts.add(new THREE.CylinderGeometry(0.037, 0.033, 0.028, 12), "rescue", [x, -0.234, z]);
+    parts.add(new THREE.CylinderGeometry(0.03, 0.036, 0.037, 12), "frame", [x, -0.35, z]);
+    for (const side of [-1, 1]) {
+      parts.add(new THREE.CylinderGeometry(0.01, 0.01, 0.227, 8), "steel", [x, -0.235, z + side * 0.058],
+        [side * 0.31, 0, 0]);
+      parts.box([0.045, 0.058, 0.038], [x, -0.118, z + side * 0.087], "graphite");
+      parts.box([0.113, 0.013, 0.017], [x, -0.376, z + side * 0.072], "amber");
+    }
+    parts.box([0.118, 0.027, 0.154], [x, -0.38, z], "steel");
+    parts.box([0.103, 0.01, 0.142], [x, -0.398, z], "graphite");
   }
-  for (const [material, geometries] of gearBatches) {
-    gear.add(new THREE.Mesh(mergeGeometries(geometries)!, material));
-    geometries.forEach(geometry => geometry.dispose());
-  }
+  parts.flush(gear);
   gear.visible = false;
-  group.add(gear);
+  return gear;
+}
+
+function buildHull() {
+  const group = new THREE.Group();
+  group.name = "Voyager survey ship";
+  const parts = new ShipPanels();
+  fuselage(parts);
+  for (const side of [-1, 1]) {
+    wing(parts, side);
+    drive(parts, side);
+  }
+  parts.flush(group);
+  // Only permanent structure contributes to the 10 km / 24 m scaling contract.
+  const bounds = new THREE.Box3().setFromObject(group);
+  const hullLength = bounds.max.z - bounds.min.z;
+  const gear = landingGear(parts);
   const landingFootOffset = -new THREE.Box3().setFromObject(gear).min.y;
-  return { group, exhaust, gear, hullLength, landingFootOffset };
+  group.add(gear);
+  return { group, gear, hullLength, landingFootOffset };
+}
+
+export function createShip() {
+  const hull = buildHull();
+  const { exhaust, updateEngines } = createExhaust();
+  hull.group.add(exhaust);
+  return { ...hull, exhaust, updateEngines };
+}
+
+/** Share the immutable geometry until the scene owner disposes both layers.
+ * Local surface compositing requires independent materials and no exhaust. */
+export function createLander(flight?: ReturnType<typeof createShip>) {
+  if (!flight) return buildHull();
+  const { hullLength, landingFootOffset } = flight;
+  const group = new THREE.Group();
+  group.name = "Voyager surface lander";
+  for (const part of flight.group.children) {
+    if (part !== flight.gear && part !== flight.exhaust) group.add(part.clone());
+  }
+  const gear = flight.gear.clone();
+  group.add(gear);
+  const copies = new Map<THREE.Material, THREE.Material>();
+  group.traverse(part => {
+    if (!(part instanceof THREE.Mesh)) return;
+    const source: THREE.Material = part.material;
+    let local = copies.get(source);
+    if (!local) {
+      local = cloneHullFinish(source);
+      copies.set(source, local);
+    }
+    part.material = local;
+  });
+  return { group, gear, hullLength, landingFootOffset };
 }

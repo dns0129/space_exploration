@@ -8,6 +8,14 @@ import { FloatingOriginFrame, SpatialScale, sampleSurface, surfaceRadiusM, METRE
 import type { BodyId, SystemId } from "./solar-system";
 // Centimetre tolerance compensates for subtraction at AU-scale coordinates.
 const SURFACE_EPSILON_KM = 1e-5;
+
+// A segment cannot close more than its full length along any axis. Reject
+// only impossible contacts before allocating vectors or sampling terrain.
+function withinReach(from: THREE.Vector3, center: number[], reach: number) {
+  return Math.abs(from.x - center[0]) <= reach && Math.abs(from.y - center[1]) <= reach
+    && Math.abs(from.z - center[2]) <= reach;
+}
+
 export interface FlightInput {
   throttle: number;
   strafe: number;
@@ -64,6 +72,9 @@ export class ShipDynamics {
   private frame!: FloatingOriginFrame;
   private readonly localPosition = new THREE.Vector3();
   private readonly publishedPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private positionChanged = true;
+  private readonly bodiesBySystem = new Map<SystemId, WorldConfig["bodies"]>();
+  private nearestBody!: WorldConfig["bodies"][number];
   /** Universe position remains the navigation/save interface; metre coordinates
    * are authoritative between nearby steps and never roundtrip through it. */
   get localFrame() { this.syncLocalFrame(); return this.frame; }
@@ -96,17 +107,32 @@ export class ShipDynamics {
   private syncLocalFrame() {
     let nearest: WorldConfig["bodies"][number] | undefined, altitudeM = Infinity;
     const current = this.frame && this.frame.systemId === this.systemId && this.position.equals(this.publishedPosition);
+    // Rendering, terrain contacts and the HUD often read the same completed
+    // integration step. Resolve the two nearest bodies once for that position.
+    if (current && !this.positionChanged) return;
+    let nearestAltitude = Infinity;
+    const { x, y, z } = this.position;
+    const units = this.scale.metresPerUnit;
     for (const body of this.activeBodies) {
-      if (body.kind === "station" || !surfaceProfile(body.id).solid) continue;
-      const radial = current && this.frame.bodyId === body.id
-        ? this.frame.bodyRadialM(this.localPosition.toArray(), body)
-        : this.scale.universeDeltaToMetres(this.position.toArray(), body.position);
-      const altitude = Math.hypot(...radial) - this.scale.universeDistanceToMeters(body.radius);
-      if (altitude < altitudeM) { nearest = body; altitudeM = altitude; }
+      if (body.kind === "station") continue;
+      const p = body.position;
+      // Distant candidates only need scalar distances for ranking. Use the
+      // precise local radial for the body whose ground we may be touching.
+      const distance = current && this.frame.bodyId === body.id
+        ? Math.hypot(...this.frame.bodyRadialM(this.localPosition.toArray(), body))
+        : Math.hypot((x - p[0]) * units, (y - p[1]) * units, (z - p[2]) * units);
+      const altitude = distance - body.radius * units;
+      if (altitude < nearestAltitude) { this.nearestBody = body; nearestAltitude = altitude; }
+      if (altitude < altitudeM && surfaceProfile(body.id).solid) { nearest = body; altitudeM = altitude; }
     }
     const bodyId = nearest && altitudeM <= Math.max(2_000_000, this.scale.universeDistanceToMeters(nearest.radius) * 5)
       ? nearest.id : null;
-    if (!this.frame || this.frame.systemId !== this.systemId || this.frame.bodyId !== bodyId) {
+    // A warp may already be in the destination system while still light-years
+    // from its centre. Do not subtract that old anchor at orbital distances.
+    const anchor = this.frame?.anchorUniverse;
+    const longJump = !current && anchor &&
+      Math.max(Math.abs(x - anchor[0]), Math.abs(y - anchor[1]), Math.abs(z - anchor[2])) * units > 1e11;
+    if (!this.frame || this.frame.systemId !== this.systemId || this.frame.bodyId !== bodyId || longJump) {
       this.frame = new FloatingOriginFrame(this.scale, { originUniverse: this.position.toArray(), systemId: this.systemId, bodyId });
       this.localPosition.set(0, 0, 0);
       this.publishedPosition.copy(this.position);
@@ -117,12 +143,14 @@ export class ShipDynamics {
       this.publishedPosition.copy(this.position);
     }
     this.recenterLocalFrame();
+    this.positionChanged = false;
   }
   private recenterLocalFrame() {
     const shift = this.frame.rebase(this.localPosition.toArray());
     if (shift) this.localPosition.sub(new THREE.Vector3().fromArray(shift));
   }
   private publishLocalPosition() {
+    this.positionChanged = true;
     this.recenterLocalFrame();
     this.position.fromArray(this.frame.localToUniverse(this.localPosition.toArray()));
     this.publishedPosition.copy(this.position);
@@ -193,6 +221,14 @@ export class ShipDynamics {
     this.camera = "chase";
     this.deceleration = 0;
     this.position.fromArray(body.position).addScaledVector(normal, radius);
+    // For direct placement, frame the accretion disk above the horizon. Piloted
+    // landings keep the approaching heading instead.
+    if (body.hostStarId === "gargantua") {
+      const source = this.config.bodies.find(candidate => candidate.id === body.hostStarId)!;
+      const forward = new THREE.Vector3().fromArray(source.position).sub(this.position).projectOnPlane(normal);
+      if (forward.lengthSq() > 1e-8)
+        this.orientation.setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), forward, normal));
+    }
     this.touchDown(id);
     return null;
   }
@@ -203,7 +239,14 @@ export class ShipDynamics {
       new THREE.Vector3(), this.targetRelative, new THREE.Vector3(0, 1, 0),
     ));
   }
-  get activeBodies() { return systemBodies(this.config, this.systemId); }
+  get activeBodies() {
+    let bodies = this.bodiesBySystem.get(this.systemId);
+    if (!bodies) {
+      bodies = systemBodies(this.config, this.systemId);
+      this.bodiesBySystem.set(this.systemId, bodies);
+    }
+    return bodies;
+  }
   get targetRelative() {
     const target = this.config.bodies.find(body => body.id === this.target)!;
     return new THREE.Vector3().fromArray(systemDisplacement(this.config, this.systemId,
@@ -271,15 +314,11 @@ export class ShipDynamics {
   }
   get environment() {
     this.syncLocalFrame();
-    const bodies = this.activeBodies;
-    let body = bodies[0], altitudeKm = Infinity;
-    for (const candidate of bodies) {
-      if (candidate.kind === "station") continue;
-      const altitude = (this.radialForBody(candidate).length() - this.scale.universeDistanceToMeters(candidate.radius)) / METRES_PER_KILOMETRE;
-      if (altitude < altitudeKm) { body = candidate; altitudeKm = altitude; }
-    }
+    const body = this.nearestBody;
+    const radial = this.radialForBody(body);
+    const altitudeKm = (radial.length() - this.scale.universeDistanceToMeters(body.radius)) / METRES_PER_KILOMETRE;
     const atmospheric = !!body.atmosphereKm && altitudeKm <= body.atmosphereKm;
-    const surface = sampleSurface(this.config, body, this.radialForBody(body).toArray());
+    const surface = sampleSurface(this.config, body, radial.toArray());
     const outward = new THREE.Vector3().fromArray(surface.normal);
     const profile = surfaceProfile(body.id);
     const groundHeightKm = surface.heightM / METRES_PER_KILOMETRE;
@@ -315,6 +354,19 @@ export class ShipDynamics {
     const maximum = (this.environment.lowFlight ? 1 : 150000) / this.config.unitsKm;
     if (speed > maximum) this.velocity.divideScalar(speed).multiplyScalar(maximum);
   }
+  /** A slow render must not stretch a guided approach into minutes. Only
+   * automated motion catches up, in normal bounded simulation steps. Do not
+   * replay a mouse/keyboard command after it cancels guidance, or simulate
+   * arbitrary time after an OS stall. Hidden tabs reset the renderer clock. */
+  stepPilotFrame(seconds: number, input: FlightInput) {
+    const guided = this.warping || this.landingPhase === "descending" || this.landingPhase === "ascending";
+    this.step(seconds, input);
+    if (!guided || seconds <= 0.25) return;
+    for (let rest = Math.min(seconds, 1.25) - 0.25; rest > 1e-9; rest -= 0.25) {
+      if (!this.warping && this.landingPhase !== "descending" && this.landingPhase !== "ascending") break;
+      this.step(Math.min(0.25, rest), input);
+    }
+  }
   step(seconds: number, input: FlightInput) {
     const duration = Math.max(0, Math.min(seconds, 0.25));
     if (!duration) return;
@@ -334,16 +386,17 @@ export class ShipDynamics {
     if (this.landingPhase === "landed") {
       this.elapsed += dt;
       this.velocity.set(0, 0, 0);
-      if (input.lift > 0) {
+      if (input.lift > 0 && !input.brake) {
         this.takeOff();
         this.takeoffLiftHeld = true;
       }
       return;
     }
     if (this.landingPhase === "descending" || this.landingPhase === "ascending") {
-      if (input.brake || input.throttle || input.strafe || (input.lift && !this.takeoffLiftHeld) || input.yaw || input.pitch || input.roll || input.mouseX || input.mouseY)
+      if (input.brake || input.throttle || input.strafe || (input.lift && !this.takeoffLiftHeld) || input.yaw || input.pitch || input.roll || input.mouseX || input.mouseY) {
         this.cancelLanding();
-      else { this.stepLanding(dt); return; }
+        if (this.landedBody) { this.elapsed += dt; return; }
+      } else { this.stepLanding(dt); return; }
     }
     const turn = new THREE.Vector3(
       THREE.MathUtils.clamp(input.pitch - input.mouseY, -1, 1) * 1.25,
@@ -445,10 +498,11 @@ export class ShipDynamics {
       const length = Math.hypot(travel.x, travel.y, travel.z);
       if (!length) return;
       const direction = travel.divideScalar(length);
+      const lengthUnits = this.scale.metresToUniverseDistance(length);
       let boundary: { distance: number; position: THREE.Vector3 } | null = null;
       for (const body of this.activeBodies) {
         if (body.kind === "station" || !surfaceProfile(body.id).solid) continue;
-        const candidate = this.lowFlightBoundary(body, this.position, direction, this.scale.metresToUniverseDistance(length), lowFlight);
+        const candidate = this.lowFlightBoundary(body, this.position, direction, lengthUnits, lowFlight);
         if (candidate) candidate.distance = this.scale.universeDistanceToMeters(candidate.distance);
         if (candidate && (!boundary || candidate.distance < boundary.distance)) boundary = candidate;
       }
@@ -477,10 +531,10 @@ export class ShipDynamics {
   }
   private lowFlightBoundary(body: WorldConfig["bodies"][number], from: THREE.Vector3,
     direction: THREE.Vector3, length: number, inside: boolean) {
+    const outerRadius = this.collisionEnvelope(body, true, 10);
+    if (!withinReach(from, body.position, outerRadius + length)) return null;
     const center = new THREE.Vector3().fromArray(body.position);
-    const maximumTerrainKm = terrainMaxHeightKm(body.id);
-    const outer = this.sphereRayChord(center, from, direction, length,
-      body.radius + (10 + maximumTerrainKm + LANDING_CLEARANCE_KM + SURFACE_EPSILON_KM) / this.config.unitsKm);
+    const outer = this.sphereRayChord(center, from, direction, length, outerRadius);
     if (!outer) return null;
     const positionAt = (distance: number) => center.clone().add(outer.perpendicular).addScaledVector(direction, distance);
     const isInside = (distance: number) => {
@@ -629,8 +683,7 @@ export class ShipDynamics {
           // the same fictional 6R exclusion barrier as manual flight; this is
           // game safety, not an event horizon or relativistic orbit model.
           // Surface departures first clear terrain radially.
-          const terrainKm = surfaceProfile(body.id).solid ? terrainMaxHeightKm(body.id) + LANDING_CLEARANCE_KM : 0;
-          const radius = body.radius * (body.kind === "black-hole" ? 6 : 1) + (terrainKm + SURFACE_EPSILON_KM) / this.config.unitsKm;
+          const radius = this.collisionEnvelope(body, surfaceProfile(body.id).solid);
           if (closest.distanceTo(center) >= radius) continue;
           const aRadial = a.clone().sub(center), bRadial = b.clone().sub(center);
           const aDistance = aRadial.length(), bDistance = bRadial.length();
@@ -681,6 +734,12 @@ export class ShipDynamics {
       const t = this.warpProgress;
       const slope = Math.min(1, this.warpApproachSpeed * duration / this.warpLength);
       const travelled = (t * t * (3 - 2 * t) + slope * (t * t * t - t * t)) * this.warpLength;
+      // The station always receives ships on its sunward side. Its final
+      // straight can be shorter than one frame after an interstellar transit
+      // or a detour around Earth. Allow a half turn plus one second to settle
+      // before the fixed-attitude approach, regardless of which gate we're on.
+      const dockApproach = this.warpTarget === "earth-station" && duration - this.warpClock <= Math.PI / 1.8 + 1
+        ? this.warpApproach : undefined;
       let distance = travelled;
       for (let i = 0; i < this.warpRoute.length - 1; i++) {
         const a = this.warpRoute[i], b = this.warpRoute[i + 1];
@@ -698,7 +757,9 @@ export class ShipDynamics {
           }
           // Keep the destination visible after an avoidance detour. Finish
           // transit steering here; the arrival approach never changes attitude.
-          this.faceWarpDirection(i === this.warpRoute.length - 2 ? this.targetRelative : displacement, dt);
+          const direction = dockApproach ? dockApproach.radial.clone().negate()
+            : i === this.warpRoute.length - 2 ? this.targetRelative : displacement;
+          this.faceWarpDirection(direction, dt);
           break;
         }
         distance -= length;
@@ -735,8 +796,17 @@ export class ShipDynamics {
     }
   }
   private faceWarpDirection(direction: THREE.Vector3, dt: number) {
-    const facing = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(
-      new THREE.Vector3(), direction, this.warpUp));
+    const lengthSq = direction.lengthSq();
+    if (!lengthSq) return;
+    const vertical = direction.dot(this.warpUp);
+    // When the target is directly above or below the departure deck, its
+    // projected up vector is numerically undefined. Preserve the current
+    // roll by taking the shortest arc from the nose to the target.
+    const facing = vertical * vertical >= (1 - 1e-10) * lengthSq
+      ? new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1).applyQuaternion(this.orientation),
+        direction.clone().normalize()).multiply(this.orientation)
+      : new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(
+        new THREE.Vector3(), direction, this.warpUp));
     const angle = this.orientation.angleTo(facing);
     this.orientation.slerp(facing, Math.min(1 - Math.exp(-dt * 6), angle > 1e-9 ? dt * 1.8 / angle : 1));
   }
@@ -749,8 +819,9 @@ export class ShipDynamics {
     let earliest = length,
       hit: { id: BodyId; center: THREE.Vector3; position: THREE.Vector3; gentle: boolean } | undefined;
     for (const body of this.activeBodies) {
-      const center = new THREE.Vector3().fromArray(body.position);
       const solid = surfaceProfile(body.id).solid;
+      if (!withinReach(previous, body.position, this.collisionEnvelope(body, solid) + length)) continue;
+      const center = new THREE.Vector3().fromArray(body.position);
       const gentle = solid && Math.hypot(this.velocity.x, this.velocity.y, this.velocity.z) * this.config.unitsKm <= 0.3;
       const radius = this.physicalRadius(body, previous);
       const offset = previous.clone().sub(center);
@@ -798,6 +869,12 @@ export class ShipDynamics {
       if (hit.gentle)
         this.touchDown(hit.id);
     }
+  }
+  // Includes fine relief, the ship's landing clearance and the same 6R
+  // black-hole barrier used for contact. Passing this test never implies a hit.
+  private collisionEnvelope(body: WorldConfig["bodies"][number], solid: boolean, extraKm = 0) {
+    const terrainKm = solid ? extraKm + terrainMaxHeightKm(body.id) + LANDING_CLEARANCE_KM : 0;
+    return body.radius * (body.kind === "black-hole" ? 6 : 1) + (terrainKm + SURFACE_EPSILON_KM) / this.config.unitsKm;
   }
   private physicalRadius(body: WorldConfig["bodies"][number], position: THREE.Vector3) {
     // No solid surface or GR collision is implied by this gameplay barrier.
@@ -882,15 +959,20 @@ export class ShipDynamics {
     return null;
   }
   cancelLanding() {
-    if (this.landingPhase === "landed") return;
+    if (this.landedBody) {
+      this.landingPhase = "landed";
+      this.takeoffLiftHeld = false;
+      return;
+    }
     this.landingPhase = "manual";
     this.landingBody = null;
     this.velocity.set(0, 0, 0);
   }
   takeOff(): string | null {
-    if (!this.landedBody) return "请先在地表着陆";
+    if (this.landingPhase !== "landed" || !this.landedBody) return "请先在地表着陆";
+    // Contact ends on the first actual ascent step. Until then a cancellation
+    // or checkpoint must preserve the exact parked pose, even on a far moon.
     this.landingBody = this.landedBody;
-    this.landedBody = null;
     this.takeoffLiftHeld = false;
     this.landingPhase = "ascending";
     this.collision = null;
@@ -898,8 +980,13 @@ export class ShipDynamics {
     return null;
   }
   private surfaceAttitude(normal: THREE.Vector3, ascending = false) {
-    let forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.orientation).projectOnPlane(normal);
-    if (forward.lengthSq() < 1e-8) forward = new THREE.Vector3(0, 1, 0).cross(normal);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.orientation).projectOnPlane(normal);
+    // Once the nose points skyward the previous ground heading lives on the
+    // ship's underside. Reuse it instead of rolling toward geographic east.
+    if (ascending && forward.lengthSq() < 1e-8) {
+      forward.set(0, -1, 0).applyQuaternion(this.orientation).projectOnPlane(normal);
+    }
+    if (forward.lengthSq() < 1e-8) forward.set(0, 1, 0).cross(normal);
     if (forward.lengthSq() < 1e-8) forward.set(1, 0, 0);
     forward.normalize();
     const up = ascending ? forward.clone().negate() : normal;
@@ -928,6 +1015,7 @@ export class ShipDynamics {
     const normal = new THREE.Vector3().fromArray(surface.normal);
     const altitude = (surface.clearanceM - LANDING_CLEARANCE_KM * METRES_PER_KILOMETRE) / METRES_PER_KILOMETRE;
     const ascending = this.landingPhase === "ascending";
+    if (ascending) this.landedBody = null;
     this.surfaceAttitude(normal, ascending);
     const proposedSpeedKm = ascending ? Math.max(0.015, altitude * 0.8) : Math.max(0.005, altitude * 0.65);
     let nextAltitude = altitude, speedKm = proposedSpeedKm, remaining = dt;

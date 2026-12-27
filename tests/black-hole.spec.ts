@@ -170,7 +170,7 @@ test("黑洞真实透视着色器显示阴影、光子环、前侧吸积盘与�
   expect(result.materialDisposed).toBe(result.expectedMaterials);
 });
 
-test("现有导航实际进入单黑洞星系，禁止地表放置并可跃迁、恢复和离开", async ({ page }, info) => {
+test("暗渊含三颗可登陆行星，黑洞禁止地表放置并可跃迁、恢复和离开", async ({ page }, info) => {
   test.setTimeout(240_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const errors: string[] = [];
@@ -182,7 +182,7 @@ test("现有导航实际进入单黑洞星系，禁止地表放置并可跃迁�
   await page.locator("#star-system").selectOption("black-hole");
   await expect(page.locator("#canvas-host")).toHaveAttribute("data-body", "gargantua");
   await expect(page.locator("#loading-overlay")).toBeHidden();
-  await expect(page.locator("button[data-body]:visible")).toHaveCount(1);
+  await expect(page.locator("button[data-body]:visible")).toHaveCount(4);
   await expect(page.locator('button[data-body="gargantua"]')).toBeVisible();
   await expect(page.locator("h1")).toContainText("暗渊黑洞");
   await expect(page.locator(".description")).toContainText("艺术近似");
@@ -207,7 +207,7 @@ test("现有导航实际进入单黑洞星系，禁止地表放置并可跃迁�
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await page.locator("#flight-quality").selectOption("standard");
   await verifyBlackHoleFlight(page);
-  await expect(page.locator("button[data-body]:visible")).toHaveCount(1);
+  await expect(page.locator("button[data-body]:visible")).toHaveCount(4);
   await expect(page.locator("#flight-target")).toHaveText("暗渊黑洞");
   await expect(page.locator("#flight-land")).toBeDisabled();
   await expect(page.locator("#flight-land")).toHaveAttribute("title", /黑洞/);

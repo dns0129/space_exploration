@@ -1,10 +1,16 @@
 /** Optical density is deliberately broader than aerodynamic density for a readable entry transition. */
 export function atmosphereStrength(id: string) {
+  if (id === "miller") return 0.71;
+  if (id === "mann") return 0.46;
+  if (id === "edmunds") return 0.65;
   return id === "mars" ? 0.55 : id === "venus" || id === "titan" ? 2.2 : 1.5;
 }
 
 /** Local weather art is separate from orbital texture maps and collision density. */
 export function atmosphereCloudProfile(id: string, atmosphereKm: number) {
+  if (id === "miller") return { scale: 0.88, opacity: 0.55, coverage: -0.064, tint: "#adc5d2" };
+  if (id === "mann") return { scale: 1.2, opacity: 0.46, coverage: -0.048, tint: "#d0e2f8" };
+  if (id === "edmunds") return { scale: 1.65, opacity: 0.25, coverage: -0.11, tint: "#f6cda8" };
   if (id === "earth") return { scale: 1, opacity: 1, coverage: 0, tint: "#ffffff" };
   if (id === "venus") return { scale: 3, opacity: 1, coverage: 0.22, tint: "#eed0a0" };
   if (id === "titan") return { scale: 2.2, opacity: 0.7, coverage: 0.12, tint: "#dbc3a2" };

@@ -8,14 +8,14 @@ import { SURFACE_MAPS } from "./body-textures";
 import type { PlanetModel } from "./planet-models";
 import { bodySystem, systemConfig } from "../shared/world-navigation.mjs";
 import { ShipDynamics, emptyInput } from "./ship-dynamics";
+import { constrainChaseCamera, frameChaseClimb } from "./chase-camera";
 import { FlightControls } from "./flight-controls";
 import { WalkingDynamics } from "./walking-dynamics";
 import { initializeWalkingPhysics, walkingPhysicsReady } from "./walking-physics";
 import { prepareTerrainFields } from "../shared/terrain-fields.mjs";
 import { SpatialScale } from "../shared/spatial-frame.mjs";
 import { ExplorerView } from "./explorer-view";
-import { createStationModel } from "./orbital-structures";
-import { createStarshipReflection } from "./starship-hull";
+import { createPilotedHull, createStarshipReflection } from "./starship-hull";
 import { StationInterior } from "./station-interior";
 import { STATION_SPAWN } from "../shared/station-layout.mjs";
 import { validateFlightState, world } from "../shared/flight-state.mjs";
@@ -23,11 +23,12 @@ import { createShip, SHIP_LENGTH_KM } from "./ship-model";
 import { createWarpEffect } from "./warp-effect";
 import { FlightLight } from "./flight-light";
 import { GalaxySky, selectGalaxyFile } from "./galaxy-sky";
+import { SkyFrameCache } from "./sky-frame-cache";
 import { SurfaceScene } from "./surface-scene";
 import { sampleStellarLighting, stellarShader, stellarUniforms } from "./stellar-light";
 import type { StellarSample } from "./stellar-light";
 import { HdrPipeline } from "./hdr-pipeline";
-import { RenderMetrics } from "./render-metrics";
+import { publishMetric, RenderMetrics } from "./render-metrics";
 import { lightingQuality } from "./lighting-quality";
 import { bridgeEarthState, Earthshine } from "./bridge-lighting";
 import { atmosphereStrength } from "./atmosphere";
@@ -49,6 +50,7 @@ import type { MapSelection, MapTarget } from "./star-map-data";
 
 export type View = "overview" | "close" | "night";
 export type SurfacePlacement = { kind: "ship" | "person"; normal: [number, number, number] };
+
 export interface SceneStats {
   altitudeKm: number;
   fps: number;
@@ -203,8 +205,9 @@ const surfaceFragment = /* glsl */ `
     float shellRadius = 1.0 + 11.0 / 6371.0;
     float cloudDistance = -localDay + sqrt(localDay*localDay + shellRadius*shellRadius - 1.0);
     vec3 shadowPoint = normalize(p + localSun * cloudDistance);
-    vec2 shadowUv = vec2(fract(atan(shadowPoint.z, -shadowPoint.x)/6.28318530718) + cloudOffset,
-      1.0-acos(clamp(shadowPoint.y,-1.0,1.0))/3.14159265359);
+    float shadowRadial = length(shadowPoint.xz);
+    vec2 shadowUv = vec2((shadowRadial < 1e-8 ? 0.5 : fract(atan(shadowPoint.z, -shadowPoint.x)/6.28318530718)) + cloudOffset,
+      0.5+atan(shadowPoint.y, max(shadowRadial, 1e-8))/3.14159265359);
     vec2 cloudUv = vec2(vUv.x + cloudOffset, vUv.y);
     float cloudCover = sampleMap(cloudMap, shadowUv, cloudSize, gx, gy, seam).r * cloudsEnabled;
     vec3 color = day * (vec3(0.015) + stellarDiffuse(terrainNormal, normal, sunDirection) * 1.08 * (1.0-cloudCover*0.26));
@@ -261,6 +264,8 @@ const earthCloudFragment = /* glsl */ `
 `;
 
 /** Owns rendering and GPU resources; UI consumes its public controls and metrics. */
+const EARTH_BASE_FILES = ["earth-day.jpg", "earth-night.jpg", "earth-terrain-4k.png", "earth-clouds-4k.jpg"];
+
 export class SolarScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly hdr: HdrPipeline;
@@ -271,6 +276,7 @@ export class SolarScene {
   private readonly renderPolicy = new FlightRenderPolicy();
   private readonly spaceWorkWaiters = new Set<() => void>();
   private readonly pendingSurfaceMaps = new Set<string>();
+  private pendingSurfaceSelection?: { version: number; file: string };
   private spaceUpdates = 0;
   private flightFrameDirty = true;
   private worldRenderCount = 0;
@@ -287,19 +293,24 @@ export class SolarScene {
   private readonly earthshine = new Earthshine();
   private readonly planet = new THREE.Group();
   private readonly galaxySky: GalaxySky;
+  private readonly skyFrame = new SkyFrameCache();
   private readonly surfaceGalaxySky: GalaxySky;
   private currentModel?: PlanetModel;
+  private observedDisk?: PlanetModel;
+  private observationView: View | null = "overview";
   private readonly flightRoot = new THREE.Group();
   private asteroidBelt?: THREE.Group;
   private readonly flightSun = new THREE.PointLight(0xfff3e5, 2.5, 0, 0);
   private readonly observeSun = new THREE.DirectionalLight(0xfff3e5, 2.5);
   private readonly ship = createShip();
+  private readonly idleExhaust = this.ship.exhaust.scale.z;
   private readonly shipScene = new THREE.Scene();
   private readonly shipCamera = new THREE.PerspectiveCamera(58, 1, 0.01, 200);
   private readonly localRenderCamera = new THREE.PerspectiveCamera();
   private readonly shipSun = new THREE.DirectionalLight(0xfff3e5, 2.5);
   private readonly secondaryShipSun = new THREE.DirectionalLight(0xffffff, 0);
   private stellarSamples: StellarSample[] = [];
+  private readonly opticalSteps = new WeakMap<PlanetModel, number>();
   private readonly orbitalLightCache = new WeakMap<PlanetModel, {
     config: WorldConfig; position: number[]; samples: StellarSample[];
   }>();
@@ -309,7 +320,6 @@ export class SolarScene {
   private renderedShipScale = this.shipScale;
   private readonly warpEffect = createWarpEffect();
   private readonly flightLight = new FlightLight();
-  private readonly surfaceScene = new SurfaceScene();
   private surfaceMapBody: BodyId | null = null;
   private galaxy?: THREE.Texture;
   private backgroundSystem: SystemId = "solar";
@@ -353,18 +363,50 @@ export class SolarScene {
   private reflectionStrength() {
     return [0, 0.25, 0.6, 0.8][lightingQuality(this.quality, this.compactTextures, this.renderBudget.effectLevel, this.graphics).reflectionLevel];
   }
+  retryTextureQuality() {
+    if (this.destroyed || this.textureReloading) return;
+    const data = this.renderer.domElement.dataset;
+    if (data.textureError === "true" || data.earthFallback === "true") {
+      void this.reloadTextureQuality();
+    } else if (data.earthUpgrade === "failed") {
+      this.earthUpgradeAt = 0;
+      data.earthUpgrade = "idle";
+      this.flightFrameDirty = true;
+    }
+  }
+  /** Detach orbital and ground samplers before returning the 8K set to the
+   * driver. A later visit can use the base maps without waiting on a reload. */
+  private releaseEarthUpgrade() {
+    this.earthUpgrade?.abort();
+    this.earthUpgrade = undefined;
+    this.earthUpgradeAt = 0;
+    this.renderer.domElement.dataset.earthUpgrade = "idle";
+    if (!this.earthHighMaps) return;
+    const base = this.earthMaps!;
+    for (const [model, detail] of this.earthDetails) {
+      detail.setFallback(base[0]);
+      this.applyEarthMaps(model, base);
+    }
+    if (!this.surfaceMapBody || this.surfaceMapBody === "earth") {
+      this.surfaceScene.setHorizonMap("", null, new THREE.Matrix3());
+      this.surfaceMapBody = null;
+    }
+    this.renderer.domElement.dataset.earthMaps = base[0].image.width >= 4096 ? "4k" : "2k";
+    this.earthHighMaps.forEach(texture => this.textures.release(texture));
+    this.earthHighMaps = undefined;
+    this.releaseSurfaceMaps();
+  }
   private async reloadTextureQuality() {
     const revision = ++this.textureRevision;
+    // An initial Earth request follows this revision itself. Only replace an
+    // existing complete batch, even if initial loading beats the new sky.
+    const replaceEarth = !!this.earthMaps;
+    this.earthBatch?.abort();
+    this.releaseEarthUpgrade();
     this.textureReloading = true;
     this.resumeSpaceWork();
     this.renderer.domElement.dataset.textureLoading = 'true';
     this.earthDetails.forEach(detail => detail.clearTiles());
-    if (this.earthHighMaps) {
-      for (const [model, detail] of this.earthDetails) { detail.setFallback(this.earthMaps![0]); this.applyEarthMaps(model, this.earthMaps!); }
-      this.earthHighMaps.forEach(texture => this.textures.release(texture));
-      this.earthHighMaps = undefined;
-    }
-    this.earthUpgraded = false; this.earthUpgradeAt = 0;
     for (const model of this.allModels()) if (model.mapUniforms) setSurfaceMap(model, null, 0);
     this.textures.clearSurfaceMaps();
     this.mapFades.clear();
@@ -375,7 +417,7 @@ export class SolarScene {
       const galaxy = await this.textures.loadSky(this.chooseGalaxyFile());
       loaded.push(galaxy);
       let earth: THREE.Texture[] | undefined;
-      if (this.earthMaps && !this.destroyed && revision === this.textureRevision) {
+      if (replaceEarth && !this.destroyed && revision === this.textureRevision) {
         earth = await this.loadEarthTextureBatch();
         loaded.push(...earth);
       }
@@ -393,6 +435,7 @@ export class SolarScene {
         for (const [model, detail] of this.earthDetails) { detail.setFallback(earth[0]); this.applyEarthMaps(model, earth); }
         old.forEach(map => this.textures.release(map));
         this.renderer.domElement.dataset.earthMaps = earth[0].image.width >= 4096 ? '4k' : '2k';
+        this.renderer.domElement.dataset.earthFallback = "false";
       }
       this.surfaceMapBody = null;
       if (!this.starMap?.active && this.currentModel) this.touchSurfaceMap(this.currentModel.body.id);
@@ -423,30 +466,38 @@ export class SolarScene {
   private readonly stationSpaceRotation = new THREE.Quaternion();
   private readonly stationSpaceOrigin = new THREE.Vector3();
   private readonly stationLocalOrigin = new THREE.Vector3().fromArray(STATION_SPAWN);
-  private readonly explorerView = new ExplorerView();
+  private readonly explorerView = new ExplorerView(this.ship);
+  private readonly surfaceScene = new SurfaceScene(this.explorerView.group);
   private explorerCamera: "first" | "third" = "third";
   private flightControls?: FlightControls;
   private flying = false;
   private flightPaused = false;
+  // Loading a save or changing helm control can reuse both simulation objects.
+  // Commands waiting on terrain or physics must still belong to this pilot.
+  private pilotRevision = 0;
   private flightMetrics = 0;
   private flightHandler?: (stats: FlightStats) => void;
   private flightTargetHandler?: (stats: FlightTrackingStats) => void;
   private flightWidth = 1;
   private flightHeight = 1;
   private readonly flightRelative = new THREE.Vector3();
+  private readonly streamDirection = new THREE.Vector3();
   private readonly flightForward = new THREE.Vector3();
   private flightBoost = 0;
   private readonly bankRotation = new THREE.Quaternion();
   private readonly flightAxis = new THREE.Vector3(0, 0, 1);
   private readonly models = new Map<BodyId, PlanetModel>();
+  private earthChart?: PlanetModel;
+  private earthChartLoading?: Promise<THREE.Texture>;
   private readonly sunDirection = new THREE.Vector3(-3, 1.8, 4).normalize();
   private readonly textures: SceneTextures;
   private earthMaps?: THREE.Texture[];
   private earthPromise?: Promise<THREE.Texture[]>;
+  private earthBatch?: AbortController;
   private readonly earthDetails = new Map<PlanetModel, EarthDetail>();
   private earthHighMaps?: THREE.Texture[];
-  private earthUpgrade?: Promise<void>;
-  private earthUpgraded = false;
+  private earthUpgrade?: AbortController;
+  private earthInDetailRange = false;
   private earthUpgradeAt = 0;
   private selectionVersion = 0;
   private readonly resizeObserver: ResizeObserver;
@@ -467,6 +518,13 @@ export class SolarScene {
       this.photoCapture = undefined;
     }
     this.flightFrameDirty = true;
+    if (this.hidden) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    } else if (!this.frame && (this.currentModel || this.starMap?.active || this.flying) && !this.destroyed) {
+      this.frameLimiter.reset();
+      this.frame = requestAnimationFrame(this.animate);
+    }
     this.lastTime = 0;
     this.metricsStart = 0;
     this.frames = 0;
@@ -484,8 +542,8 @@ export class SolarScene {
       alpha: false,
       powerPreference: "high-performance",
     });
-    // Restrict per-body ordering to transparent items: changing Group.renderOrder
-    // would also draw opaque planets before the depth-free galaxy background.
+    // Restrict per-body ordering to transparent items. Opaque surfaces should
+    // fill depth before the far-plane galaxy, independently of layer rank.
     const celestialOwner = (object: THREE.Object3D) => {
       let parent: THREE.Object3D | null = object;
       while (parent && parent.userData.celestialRank === undefined) parent = parent.parent;
@@ -507,7 +565,7 @@ export class SolarScene {
     this.renderer.domElement.dataset.graphicsRenderer = graphicsRenderer;
     if (software) this.minimumRenderRatio = 0.125;
     this.textures = new SceneTextures(this.renderer.capabilities, this.compactTextures,
-      () => this.graphics, file => this.waitForSpaceWork(file));
+      () => this.graphics, (file, signal) => this.waitForSpaceWork(file, signal));
     this.renderer.domElement.dataset.softwareRenderer = String(software);
     this.galaxySky = new GalaxySky(this.compactTextures || software);
     this.surfaceGalaxySky = new GalaxySky(true);
@@ -535,7 +593,7 @@ export class SolarScene {
       "交互式 3D 天体：拖动旋转视角，滚轮或双指缩放",
     );
     this.renderer.domElement.setAttribute("role", "img");
-    this.renderer.domElement.dataset.renderMode = "observation";
+    publishMetric(this.renderer.domElement, "renderMode", "observation");
     this.spaceScene.name = "space-world";
     this.surfaceWorldScene.name = "planet-environment";
     this.container.append(this.renderer.domElement);
@@ -554,6 +612,7 @@ export class SolarScene {
     this.controls.zoomSpeed = 0.65;
     this.controls.addEventListener("start", () => {
       this.targetPosition = null;
+      this.observationView = null;
     });
     this.spaceScene.add(this.planet);
     this.spaceScene.add(this.galaxySky.mesh);
@@ -596,6 +655,16 @@ export class SolarScene {
     });
   }
 
+  /** Map and flight links don't need to compile or display a temporary
+   * close-up or fetch its terrain. Each mode loads its own visible bodies. */
+  async prepareNavigation() {
+    this.hideStarMap();
+    this.leaveFlight();
+    const version = ++this.selectionVersion;
+    await this.loadSpaceTextures();
+    return !this.destroyed && version === this.selectionVersion;
+  }
+
   async selectBody(
     id: BodyId,
     onProgress: (percent: number) => void,
@@ -608,7 +677,8 @@ export class SolarScene {
     const maps =
       id === "earth" ? await this.loadEarthTextures(onProgress) : undefined;
     if (SURFACE_MAPS[id]) onProgress(40);
-    const lazyMap = id !== "earth" ? await this.loadSurfaceMap(id) : null;
+    const lazyMap = id !== "earth" ? await this.loadSurfaceMap(id, version) : null;
+    if (this.pendingSurfaceSelection?.version === version) this.pendingSurfaceSelection = undefined;
     if (this.destroyed || version !== this.selectionVersion) return false;
     let model = this.models.get(id);
     if (!model) {
@@ -623,11 +693,23 @@ export class SolarScene {
     this.planet.clear();
     this.planet.add(model.group);
     this.currentModel = model;
+    if (model.body.systemId && model.body.systemId !== "solar") this.releaseEarthUpgrade();
+    this.releaseSurfaceMaps();
+    if (model.body.hostStarId === "gargantua" && model.body.orbitRadiusKm) {
+      // In body radii, place the same 3D source along the observation light.
+      // A separate instance preserves the black-hole observation's scale and pose.
+      const source = getBody("gargantua");
+      const disk = this.observedDisk ??= createPlanetModel(source, this.sunDirection);
+      disk.group.scale.setScalar(source.radiusKm / model.body.radiusKm);
+      disk.group.position.copy(this.sunDirection).multiplyScalar(model.body.orbitRadiusKm / model.body.radiusKm);
+      this.planet.add(disk.group);
+    }
     this.flightFrameDirty = true;
     this.publishSurfaceResolution(model);
     this.useSystemBackground(getBody(id).systemId ?? "solar");
     this.controls.minDistance = id === "gargantua" ? 6 : 1.25;
-    this.controls.maxDistance = id === "gargantua" ? 50 : id === "echo-pulsar" ? 20 : id === "saturn" ? 12 : 7;
+    this.observationView = "overview";
+    this.setObservationLimits();
     this.targetPosition = null;
     this.controls.reset();
     this.camera.position.copy(this.viewPosition("overview"));
@@ -659,7 +741,7 @@ export class SolarScene {
   hideStarMap() {
     if (this.starMap?.active) {
       this.renderer.setPixelRatio(this.renderBudget.ratio);
-      this.renderer.domElement.dataset.renderMode = "observation";
+      publishMetric(this.renderer.domElement, "renderMode", "observation");
     }
     this.starMap?.hide();
     if (!this.flying) this.controls.enabled = true;
@@ -668,15 +750,27 @@ export class SolarScene {
   get mapView() { return this.starMap; }
 
   private async modelForStarMap(id: BodyId): Promise<PlanetModel> {
+    if (id === "earth" && !this.models.has("earth")) {
+      if (this.earthChart) return this.earthChart;
+      this.earthChartLoading ??= this.textures.loadEarthPreview().finally(() => { this.earthChartLoading = undefined; });
+      const map = await this.earthChartLoading;
+      if (this.destroyed) throw new Error("星图已关闭");
+      if (!this.earthChart) {
+        const group = new THREE.Group();
+        group.rotation.z = THREE.MathUtils.degToRad(EARTH.axialTiltDeg);
+        const surface = new THREE.Mesh(this.mediumSphere, new THREE.MeshLambertMaterial({ map }));
+        group.add(surface);
+        this.earthChart = { body: EARTH, group, surface, layers: {}, spinning: [], timeUniforms: [] };
+      }
+      return this.earthChart;
+    }
     const atlas = this.textures.atlasMap(id);
     const entry = atlas && this.requestSurfaceMap(atlas.key, atlas.file, true);
     await entry?.loading;
     let model = this.models.get(id);
     if (!model) {
-      const earth = id === "earth" ? await this.loadEarthTextures(() => {}) : undefined;
       if (this.destroyed) throw new Error("星图已关闭");
-      model = this.models.get(id) ?? (earth ? this.createEarthModel(earth)
-        : createPlanetModel(getBody(id), this.sunDirection));
+      model = createPlanetModel(getBody(id), this.sunDirection);
       this.configureModelLighting(model);
       this.updateModelLighting(model);
       this.models.set(id, model);
@@ -721,13 +815,26 @@ export class SolarScene {
     return this.spacePromise;
   }
 
-  /** Only the current globe's original base image may finish loading locally. */
-  private async waitForSpaceWork(file?: string) {
+  /** Locally, only finish the current ground and explicit destination loads. */
+  private async waitForSpaceWork(file?: string, signal?: AbortSignal) {
     const source = file?.replace(/^low\//, "");
     while (!this.destroyed && this.flying && !this.inStation && this.renderPolicy.mode === "surface") {
       const map = SURFACE_MAPS[this.dynamics!.environment.body.id];
+      // Restoring a solar save or opening a bridge shot from another surface
+      // must prepare the base Earth before the existing scene is replaced.
+      if (this.earthPromise && source && EARTH_BASE_FILES.includes(source)) return;
       if (this.textureReloading || (source && (source === map?.file || source === map?.compactFile))) return;
-      await new Promise<void>(resolve => this.spaceWorkWaiters.add(resolve));
+      signal?.throwIfAborted();
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          this.spaceWorkWaiters.delete(wake);
+          signal?.removeEventListener("abort", wake);
+          resolve();
+        };
+        this.spaceWorkWaiters.add(wake);
+        signal?.addEventListener("abort", wake, { once: true });
+      });
+      signal?.throwIfAborted();
     }
   }
 
@@ -742,16 +849,27 @@ export class SolarScene {
       && id !== (activeSurface ?? this.dynamics!.environment.body.id)) return;
     const surfaceMap = SURFACE_MAPS[id];
     if (!surfaceMap) return;
-    return this.requestSurfaceMap(surfaceMap.file, surfaceMap.file, retry);
+    const foreground = this.flying
+      ? id === (activeSurface ?? this.dynamics?.environment.body.id) || id === this.dynamics?.target
+      : id === this.currentModel?.body.id;
+    return this.requestSurfaceMap(surfaceMap.file, surfaceMap.file, retry, foreground);
   }
 
-  private requestSurfaceMap(key: string, file: string, retry = false) {
+  private requestSurfaceMap(key: string, file: string, retry = false, foreground = false) {
     return this.textures.requestSurface(key, file, () => {
-      if (key.startsWith("atlas/")) { this.releaseSurfaceMaps(); return; }
+      if (key.startsWith("atlas/")) {
+        this.flightFrameDirty = true;
+        this.releaseSurfaceMaps();
+        return;
+      }
       this.pendingSurfaceMaps.add(key);
       this.flightFrameDirty = true;
       if (!this.flying || this.renderPolicy.mode === "space") this.applyPendingSurfaceMaps();
-    }, retry);
+      else {
+        if (this.surfaceMapBody && SURFACE_MAPS[this.surfaceMapBody]?.file === key) this.surfaceMapBody = null;
+        this.releaseSurfaceMaps();
+      }
+    }, retry, foreground);
   }
 
   private applyPendingSurfaceMaps() {
@@ -764,9 +882,9 @@ export class SolarScene {
       this.renderBudget.hold(0.75);
       for (const model of models)
         if (model.surfaceMap?.file === file && model.mapUniforms?.detailMap.value !== texture) {
-          const immediate = !this.flying && model === this.currentModel;
+          const immediate = !!model.mapUniforms?.detailMap.value || (!this.flying && model === this.currentModel);
           setSurfaceMap(model, texture, immediate ? 1 : 0);
-          if (immediate) this.publishSurfaceResolution(model);
+          if (immediate && !this.flying && model === this.currentModel) this.publishSurfaceResolution(model);
           if (!immediate) this.mapFades.add(model);
         }
     }
@@ -775,11 +893,17 @@ export class SolarScene {
     this.releaseSurfaceMaps();
   }
 
-  private async loadSurfaceMap(id: BodyId): Promise<THREE.Texture | null> {
+  private async loadSurfaceMap(id: BodyId, version: number): Promise<THREE.Texture | null> {
     const file = SURFACE_MAPS[id]?.file;
-    if (!file) return null;
-    await this.touchSurfaceMap(id, undefined, true)?.loading;
-    return this.textures.surface(file) ?? null;
+    if (!file || this.destroyed || version !== this.selectionVersion) return null;
+    // onReady trims the cache before the caller can install its new model.
+    this.pendingSurfaceSelection = { file, version };
+    while (!this.destroyed && version === this.selectionVersion) {
+      const revision = this.textureRevision;
+      await this.touchSurfaceMap(id, undefined, true)?.loading;
+      if (revision === this.textureRevision) return this.textures.surface(file) ?? null;
+    }
+    return null;
   }
 
   private allModels() {
@@ -791,7 +915,8 @@ export class SolarScene {
     const active = this.flying ? this.dynamics?.environment.body.id : this.currentModel?.body.id;
     const pinned = this.starMap?.active
       ? new Set(this.starMap.visibleBodies().map(id => this.textures.atlasMap(id)?.key))
-      : new Set([SURFACE_MAPS[active!]?.file, SURFACE_MAPS[this.dynamics?.target!]?.file]);
+      : new Set([SURFACE_MAPS[active!]?.file, this.flying ? SURFACE_MAPS[this.dynamics?.target!]?.file : undefined]);
+    if (this.pendingSurfaceSelection?.version === this.selectionVersion) pinned.add(this.pendingSurfaceSelection.file);
     const { used, count } = this.textures.trimSurfaceMaps(budget, pinned, !!this.starMap?.active, texture => {
       for (const model of this.allModels()) if (model.mapUniforms?.detailMap.value === texture) {
         setSurfaceMap(model, null, 0);
@@ -834,11 +959,12 @@ export class SolarScene {
     // The sky bends its own sampling rays around the same world-space shadow
     // that the disk renderer uses, in both observation and ship-relative flight.
     const blackHole = id === "black-hole"
-      ? this.flying ? this.flightModelById.get("gargantua") : this.currentModel
+      ? this.flying ? this.flightModelById.get("gargantua")
+        : this.currentModel?.body.kind === "black-hole" ? this.currentModel : this.observedDisk
       : undefined;
     sky.setBlackHoleLens(blackHole?.body.kind === "black-hole" && blackHole.group.visible
       ? blackHole.group : null);
-    this.renderer.domElement.dataset.backgroundVariant = variant;
+    publishMetric(this.renderer.domElement, "backgroundVariant", variant);
     this.backgroundSystem = id;
     if (this.renderer.domElement.dataset.system !== id) this.renderer.domElement.dataset.system = id;
     if (this.renderer.domElement.dataset.background !== texture.name || this.renderer.domElement.dataset.backgroundResolution !== `${texture.image.width}x${texture.image.height}`) {
@@ -853,44 +979,73 @@ export class SolarScene {
   ): Promise<THREE.Texture[]> {
     if (this.earthMaps) return Promise.resolve(this.earthMaps);
     if (this.earthPromise) return this.earthPromise;
-    this.earthPromise = this.loadEarthTextureBatch(onProgress)
-      .then((maps) => {
-        this.earthMaps = maps;
-        return maps;
-      })
-      .finally(() => {
-        this.earthPromise = undefined;
-      });
+    this.earthPromise = this.loadCurrentEarthTextures(onProgress)
+      .finally(() => { this.earthPromise = undefined; });
     return this.earthPromise;
   }
 
-  private async loadEarthTextureBatch(onProgress?: (percent: number) => void) {
-    const files = ["earth-day.jpg", "earth-night.jpg", "earth-terrain-4k.png", "earth-clouds-4k.jpg"];
+  /** All first-use callers share one result, even across rapid quality changes. */
+  private async loadCurrentEarthTextures(onProgress: (percent: number) => void) {
+    let fallbackRevision = -1;
+    while (!this.destroyed) {
+      const revision = this.textureRevision;
+      const fallback = fallbackRevision === revision;
+      try {
+        const maps = await this.loadEarthTextureBatch(onProgress, fallback);
+        if (this.destroyed || revision !== this.textureRevision) {
+          maps.forEach(texture => this.textures.release(texture));
+          continue;
+        }
+        this.earthMaps = maps;
+        this.renderer.domElement.dataset.earthFallback = String(fallback);
+        if (this.surfaceMapBody === "earth") this.surfaceMapBody = null;
+        return maps;
+      } catch (error) {
+        if (this.destroyed) throw error;
+        if (revision !== this.textureRevision) continue;
+        // No previous image exists on first use. Retry the entire native 2K
+        // set once so the surface and its three masks have consistent scales.
+        if (fallback || this.textures.maximumWidth <= 2048) throw error;
+        fallbackRevision = revision;
+      }
+    }
+    throw new Error("场景已关闭");
+  }
+
+  private async loadEarthTextureBatch(onProgress?: (percent: number) => void, fallback = false) {
+    const files = EARTH_BASE_FILES;
     const loaded: THREE.Texture[] = [];
-    let failed = false;
+    const batch = this.earthBatch = new AbortController();
     try {
       return await Promise.all(files.map(async (file, index) => {
-        const texture = await this.textures.loadEarth(file, index !== 0);
-        if (failed) {
+        const texture = await this.textures.loadEarth(fallback ? `low/${file}` : file, index !== 0, batch.signal);
+        if (batch.signal.aborted) {
           this.textures.release(texture);
-          return texture;
+          throw batch.signal.reason;
         }
         loaded.push(texture);
         onProgress?.(Math.round((loaded.length / files.length) * 100));
         return texture;
       }));
     } catch (error) {
-      failed = true;
+      batch.abort();
       loaded.forEach(texture => this.textures.release(texture));
       throw error;
+    } finally {
+      if (this.earthBatch === batch) this.earthBatch = undefined;
     }
   }
 
-  private updateEarthDetail(delta: number, time: number) {
-    const model = this.flying ? this.flightModels.find(model => model.body.id === "earth") : this.models.get("earth");
-    const active = !!model && (this.flying ? model.group.visible && this.dynamics?.systemId === "solar" : this.currentModel === model);
-    const capable = this.textures.maximumWidth >= 8192 && !this.compactTextures
+  private earthUpgradeDue(time: number) {
+    return (!this.flying || this.earthInDetailRange) && !this.textureReloading
+      && !this.earthHighMaps && !this.earthUpgrade && time >= this.earthUpgradeAt
+      && this.textures.maximumWidth >= 8192 && !this.compactTextures
       && (this.renderer.domElement.dataset.softwareRenderer !== "true" || this.graphics.textures === "ultra");
+  }
+
+  private updateEarthDetail(delta: number, time: number) {
+    const model = this.flying ? this.flightModelById.get("earth") : this.models.get("earth");
+    const active = !!model && (this.flying ? model.group.visible && this.dynamics?.systemId === "solar" : this.currentModel === model);
     for (const [earth, detail] of this.earthDetails) {
       const blend = detail.uniforms.detailBlend.value as THREE.Vector4;
       const { x, y, z, w } = blend;
@@ -900,30 +1055,46 @@ export class SolarScene {
       // A paused view still redraws resident detail as it arrives and fades in.
       if (blend.x !== x || blend.y !== y || blend.z !== z || blend.w !== w) this.flightFrameDirty = true;
     }
-    if (!active || !capable || this.textureReloading || this.earthUpgraded || this.earthUpgrade || time < this.earthUpgradeAt) return;
-    const revision = this.textureRevision;
+    if (active && this.earthUpgradeDue(time)) void this.loadEarthUpgrade();
+  }
+
+  private async loadEarthUpgrade() {
+    const upgrade = this.earthUpgrade = new AbortController();
+    this.earthUpgradeAt = 0;
+    this.renderer.domElement.dataset.earthUpgrade = "loading";
     const batch: THREE.Texture[] = [];
-    this.earthUpgrade = (async () => {
+    try {
       // Stagger decoding and uploads; one large map at a time avoids a burst of frame stalls.
       for (const file of ["earth-day-8k.jpg", "earth-night-8k.jpg", "earth-terrain-8k.png", "earth-clouds-8k.jpg"]) {
-        await this.waitForSpaceWork(file);
-        if (this.destroyed) throw new Error("场景已关闭");
-        const texture = await this.textures.loadEarth(file, file !== "earth-day-8k.jpg");
+        await this.waitForSpaceWork(file, upgrade.signal);
+        upgrade.signal.throwIfAborted();
+        const texture = await this.textures.loadEarth(file, file !== "earth-day-8k.jpg", upgrade.signal);
         batch.push(texture);
-        await this.waitForSpaceWork(file);
-        if (this.destroyed || revision !== this.textureRevision) throw new Error("贴图设置已变化");
+        upgrade.signal.throwIfAborted();
+        await this.waitForSpaceWork(file, upgrade.signal);
+        upgrade.signal.throwIfAborted();
+        // The new map is already accounted for. Trim before upload even if
+        // a paused camera would otherwise skip the periodic cache check.
+        this.releaseSurfaceMaps();
         this.renderBudget.hold(1.5);
         this.renderer.initTexture(texture);
       }
-      if (this.destroyed || revision !== this.textureRevision) throw new Error("贴图设置已变化");
+      upgrade.signal.throwIfAborted();
       this.earthHighMaps = batch;
+      if (this.surfaceMapBody === "earth") this.surfaceMapBody = null;
       for (const earth of this.earthDetails.keys()) this.applyEarthMaps(earth, batch);
-      this.earthUpgraded = true;
       this.renderer.domElement.dataset.earthMaps = "8k";
-    })().catch(() => {
+      this.renderer.domElement.dataset.earthUpgrade = "ready";
+    } catch {
       batch.forEach(texture => this.textures.release(texture));
-      if (revision === this.textureRevision) this.earthUpgradeAt = performance.now() + 30_000;
-    }).finally(() => { this.earthUpgrade = undefined; });
+      if (!this.destroyed && batch.length) this.releaseSurfaceMaps();
+      if (!upgrade.signal.aborted) {
+        this.earthUpgradeAt = performance.now() + 30_000;
+        this.renderer.domElement.dataset.earthUpgrade = "failed";
+      }
+    } finally {
+      if (this.earthUpgrade === upgrade) this.earthUpgrade = undefined;
+    }
   }
 
   private applyEarthMaps(model: PlanetModel, maps: THREE.Texture[]) {
@@ -1045,6 +1216,15 @@ export class SolarScene {
     this.flightWidth = width;
     this.flightHeight = height;
     this.camera.aspect = width / Math.max(height, 1);
+    if (!this.flying && this.currentModel && width > 0 && height > 0) {
+      this.setObservationLimits();
+      // Honour manual framing. Automatic views refit on a phone rotation.
+      if (this.observationView && !this.starMap?.active) {
+        const position = this.viewPosition(this.observationView);
+        if (this.targetPosition) this.targetPosition.copy(position);
+        else this.camera.position.copy(position);
+      }
+    }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     this.starMap?.resize(width, height);
@@ -1105,6 +1285,8 @@ export class SolarScene {
 
   private configureModelLighting(model: PlanetModel) {
     const quality = lightingQuality(this.quality, this.compactTextures, this.renderBudget.effectLevel, this.graphics);
+    if (this.opticalSteps.get(model) === quality.atmosphereSteps) return;
+    this.opticalSteps.set(model, quality.atmosphereSteps);
     model.group.traverse(object => {
       if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.ShaderMaterial)
         || !object.material.fragmentShader.includes("scatterAtmosphere")) return;
@@ -1140,7 +1322,7 @@ export class SolarScene {
         config.bodies.filter(other => other.systemId === body.systemId),
         new THREE.Vector3().fromArray(body.position), config.unitsKm, body.id) };
       this.orbitalLightCache.set(model, cached);
-    }
+    } else if (this.flying) return;
     const samples = cached.samples;
     const primary = samples[0], secondary = samples[1];
     const rotation = primary && !this.flying
@@ -1167,12 +1349,14 @@ export class SolarScene {
   private orderCelestialLayers() {
     const models = this.flying ? this.flightModels.filter(model => model.group.visible)
       : this.currentModel ? [this.currentModel] : [];
-    const position = new THREE.Vector3();
-    models.sort((a, b) => {
-      a.group.updateWorldMatrix(true, false); b.group.updateWorldMatrix(true, false);
-      return b.group.getWorldPosition(position).distanceToSquared(this.camera.position)
-        - a.group.getWorldPosition(position).distanceToSquared(this.camera.position);
-    });
+    if (!this.flying && this.observedDisk?.group.parent === this.planet) models.push(this.observedDisk);
+    if (models.length > 1) {
+      for (const model of models) {
+        model.group.userData.cameraDistanceSq = model.group.getWorldPosition(this.flightRelative)
+          .distanceToSquared(this.camera.position);
+      }
+      models.sort((a, b) => b.group.userData.cameraDistanceSq - a.group.userData.cameraDistanceSq);
+    }
     models.forEach((model, index) => { model.group.userData.celestialRank = index; });
   }
 
@@ -1185,7 +1369,7 @@ export class SolarScene {
     this.orderCelestialLayers();
     this.renderMetrics.begin();
     this.hdr.begin();
-    try { this.renderer.render(this.spaceScene, this.camera); }
+    try { this.skyFrame.render(this.renderer, this.spaceScene, this.camera, this.galaxySky); }
     finally { this.hdr.finish(); this.renderMetrics.finish(); }
     this.recordFlightRender();
   }
@@ -1267,12 +1451,12 @@ export class SolarScene {
       return;
     }
     if (this.renderPolicy.mode === "space") {
-      this.renderer.render(this.spaceScene, this.camera);
+      this.skyFrame.render(this.renderer, this.spaceScene, this.camera, this.galaxySky);
       return;
     }
     // Keep astronomical distances in universe units, then let metre-scale
     // terrain and the atmospheric overlay occlude the distant sky.
-    this.renderer.render(this.surfaceCelestialScene, this.camera);
+    this.skyFrame.render(this.renderer, this.surfaceCelestialScene, this.camera, this.surfaceGalaxySky);
     this.renderer.autoClear = false;
     this.renderer.clearDepth();
     this.renderer.render(this.surfaceWorldScene, this.localRenderCamera);
@@ -1292,7 +1476,7 @@ export class SolarScene {
 
   /** Read the freshly rendered frame before WebGL releases its drawing buffer. */
   capturePhoto(): Promise<Blob> {
-    if (this.destroyed || (!this.currentModel && !this.flying))
+    if (this.destroyed || (!this.currentModel && !this.flying && !this.starMap?.active))
       return Promise.reject(new Error("场景尚未就绪，请稍后拍照"));
     if (this.hidden || this.renderer.getContext().isContextLost())
       return Promise.reject(new Error("请回到可用的游戏画面后拍照"));
@@ -1319,13 +1503,15 @@ export class SolarScene {
   }
 
   private readonly animate = (time: number) => {
-    if (this.destroyed) return;
+    if (this.destroyed || this.hidden) return;
     this.frame = requestAnimationFrame(this.animate);
-    if (this.hidden) return;
     if (!this.frameLimiter.accepts(time, this.graphics.maxFps, !!this.photoCapture || this.flightFrameDirty)) return;
     const frameSeconds = this.lastTime ? Math.max(0, (time - this.lastTime) / 1000) : 0;
     const delta = Math.min(frameSeconds, 0.25);
     this.lastTime = time;
+    // Export the next frame at the player's selected resolution even
+    // during movement. Device, preset and manual pixel limits still apply.
+    if (this.photoCapture && this.renderBudget.rest()) this.applyRenderBudget();
     if (this.starMap?.active) {
       this.starMap.update(delta, !!this.photoCapture);
       this.finishPhotoCapture();
@@ -1340,16 +1526,29 @@ export class SolarScene {
     const animating = this.flying ? !this.flightPaused : !this.paused || moved || !!this.targetPosition;
     this.stillSeconds = animating ? 0 : this.stillSeconds + delta;
     // Physics caps a step for stability; the budget measures the actual frame.
-    if (animating ? this.renderBudget.sample(Math.min(frameSeconds, 1)) : this.stillSeconds > 0.4 && this.renderBudget.rest()) this.applyRenderBudget();
+    if (!this.photoCapture && (animating ? this.renderBudget.sample(Math.min(frameSeconds, 1))
+      : this.stillSeconds > 0.4 && this.renderBudget.rest())) this.applyRenderBudget();
     if (this.flying) {
-      const environment = this.animateFlight(delta, time);
+      // A still, paused scene only needs a new sample after an input, a
+      // resource completion or a camera change. Zero marks pending HUD data.
+      if (this.flightPaused && !this.bridgeView && this.stillSeconds > 0.4 && !this.flightFrameDirty
+        && !this.photoCapture && (this.renderPolicy.mode === "surface" || (!this.mapFades.size && !this.pendingSurfaceMaps.size))
+        && this.flightMetrics > 0 && this.flightCameraQuiet()) {
+        const earth = this.renderPolicy.mode === "space" && this.flightModelById.get("earth");
+        const retry = this.earthUpgradeAt > 0 && this.earthUpgradeDue(time);
+        if (!earth || (!retry && !this.earthDetails.get(earth)?.needsStep(time))) {
+          publishMetric(this.renderer.domElement, "surfaceFrameIdle", "true");
+          return;
+        }
+      }
+      const environment = this.animateFlight(delta, time, frameSeconds);
       if (this.inStation || this.renderPolicy.mode === "space") {
         this.updateSurfaceMaps(delta, time);
         this.updateEarthDetail(delta, time);
       }
       const reuseFrame = this.flightPaused
         && this.stillSeconds > 0.4 && !this.flightFrameDirty && this.flightCameraQuiet();
-      this.renderer.domElement.dataset.surfaceFrameIdle = String(reuseFrame);
+      publishMetric(this.renderer.domElement, "surfaceFrameIdle", String(reuseFrame));
       // RAF, controls, tracking and HUD continue above; retain the last canvas frame instead of repeating GPU work.
       if (reuseFrame) return;
       this.renderFlightWorld(environment);
@@ -1364,6 +1563,8 @@ export class SolarScene {
       this.updateCloudShadow(this.currentModel);
       for (const uniform of this.currentModel.timeUniforms)
         uniform.value += delta * this.speed;
+      if (this.observedDisk?.group.parent === this.planet)
+        for (const uniform of this.observedDisk.timeUniforms) uniform.value += delta * this.speed;
     }
     if (this.targetPosition) {
       // Interpolate around the globe, keeping radius outside the surface even for opposite views.
@@ -1390,7 +1591,7 @@ export class SolarScene {
     this.updateEarthDetail(delta, time);
     const observationIdle = this.paused && this.stillSeconds > 0.4 && !this.flightFrameDirty
       && !this.mapFades.size && this.flightCameraQuiet();
-    this.renderer.domElement.dataset.observationFrameIdle = String(observationIdle);
+    publishMetric(this.renderer.domElement, "observationFrameIdle", String(observationIdle));
     if (!observationIdle) this.renderObservation();
     this.finishPhotoCapture();
     this.frames++;
@@ -1428,13 +1629,10 @@ export class SolarScene {
       if (error) throw new Error(error);
     } else dynamics.jump(id);
     await this.loadSpaceTextures();
-    await this.loadEarthTextures(onProgress);
-    if (placement) await this.loadSurfaceMap(id);
+    if (system === "solar") await this.loadEarthTextures(onProgress);
+    if (placement) await this.loadSurfaceMap(id, version);
+    if (this.pendingSurfaceSelection?.version === version) this.pendingSurfaceSelection = undefined;
     if (this.destroyed || version !== this.selectionVersion) return false;
-    if (!this.asteroidBelt) {
-      this.asteroidBelt = createAsteroidBelt(config.unitsKm, config.auKm);
-      this.flightRoot.add(this.asteroidBelt);
-    }
     // Allocate WASM objects only after asynchronous loading has been accepted.
     // Cancelled selections and failed texture loads never own a physics world.
     try {
@@ -1457,10 +1655,10 @@ export class SolarScene {
     this.explorerCamera = "third";
     this.shipScale = dynamics.scale.kilometresToUniverseDistance(SHIP_LENGTH_KM) / this.ship.hullLength;
     this.renderer.domElement.dataset.shipLengthKm = String(SHIP_LENGTH_KM);
-    this.flightBoost = 0;
-    this.flightMetrics = 0;
+    this.resetFlightEffects(dynamics);
     this.flightPaused = false;
     this.flying = true;
+    if (placement) this.releaseSurfaceMaps();
     this.flightFrameDirty = true;
     this.renderPolicy.reset();
     this.planet.visible = false;
@@ -1549,9 +1747,9 @@ export class SolarScene {
     this.flightFrameDirty = true;
     this.renderPolicy.reset();
     this.resumeSpaceWork();
-    this.renderer.domElement.dataset.renderMode = "observation";
-    this.renderer.domElement.dataset.spaceWorkActive = "true";
-    this.renderer.domElement.dataset.surfaceFrameIdle = "false";
+    publishMetric(this.renderer.domElement, "renderMode", "observation");
+    publishMetric(this.renderer.domElement, "spaceWorkActive", "true");
+    publishMetric(this.renderer.domElement, "surfaceFrameIdle", "false");
     this.flightControls?.dispose();
     this.flightControls = undefined;
     this.planet.visible = true;
@@ -1589,27 +1787,43 @@ export class SolarScene {
     const walking = this.walker?.snapshot();
     return walking ? { ...state, walking: { ...walking, camera: this.explorerCamera } } : state;
   }
+  private resetFlightEffects(ship: ShipDynamics) {
+    // Boost and nozzle power follow live controls. A paused checkpoint won't
+    // interpolate either back to idle until the player resumes flying.
+    this.flightBoost = 0;
+    this.ship.exhaust.scale.z = this.idleExhaust;
+    this.ship.exhaust.visible = ship.landingPhase !== "landed" && !ship.warping;
+    this.ship.updateEngines(ship.elapsed);
+    this.flightMetrics = 0;
+  }
   restoreFlight(state: unknown) {
-    const candidate = validateFlightState(state);
-    if (candidate?.walking && !walkingPhysicsReady()) return false;
+    const saved = validateFlightState(state);
+    if (!saved || (saved.walking && !walkingPhysicsReady())) return false;
     const restored = this.dynamics?.restore(state) ?? false;
     if (restored) {
+      ++this.pilotRevision;
       this.bridgeEarthShot = false;
       if (this.stationInterior) {
         this.stationInterior.camera.fov = 68;
         this.stationInterior.camera.updateProjectionMatrix();
       }
-      const saved = validateFlightState(state)!;
       this.stationInterior?.leave();
-      if (saved.stationVisit) {
-        this.getStationInterior().enter(saved.stationVisit);
-        if (!saved.stationVisit.vessel) this.dynamics!.orientation.copy(this.stationSpaceRotation);
+      // Older saves allowed the orbital vessel to touch down. Preserve cabin
+      // visitors until they reach the helm, but put a landed pilot in VOYAGER.
+      const landedPilot = saved.stationVisit?.piloting && this.dynamics!.landingPhase === "landed";
+      const visit = landedPilot ? undefined : saved.stationVisit;
+      if (visit) {
+        this.getStationInterior().enter(visit);
+        if (!visit.vessel) this.dynamics!.orientation.copy(this.stationSpaceRotation);
+      } else {
+        if (landedPilot) this.dynamics!.camera = "chase";
+        this.resumeSpaceWork();
       }
-      else this.resumeSpaceWork();
       this.walker?.restore(saved.walking, this.dynamics!);
-      this.explorerCamera = saved.stationVisit?.camera ?? saved.walking?.camera ?? "third";
+      this.explorerCamera = visit?.camera ?? saved.walking?.camera ?? "third";
       this.flightControls?.setWalking(this.walking);
       this.flightControls?.clear();
+      this.resetFlightEffects(this.dynamics!);
       this.camera.near = this.walking ? this.dynamics!.scale.metresToUniverseDistance(0.03) : 1e-8;
       this.camera.updateProjectionMatrix();
       this.flightFrameDirty = true;
@@ -1619,7 +1833,13 @@ export class SolarScene {
   }
   async prepareBridgeEarthShot() {
     const config = this.dynamics?.config ?? world;
-    await prepareTerrainFields(config.bodies.filter(body => bodySystem(body) === 'solar').map(body => body.id));
+    await this.prepareFlightSystem(config, "solar");
+  }
+  private async prepareFlightSystem(config: WorldConfig, system: SystemId) {
+    await Promise.all([
+      prepareTerrainFields(config.bodies.filter(body => bodySystem(body) === system).map(body => body.id)),
+      system === "solar" ? this.loadEarthTextures(() => {}) : undefined,
+    ]);
   }
   showBridgeEarthShot(): string | null {
     if (!this.dynamics) return "请等待航行准备完成";
@@ -1643,16 +1863,19 @@ export class SolarScene {
     if (this.walking) this.updateFlightCamera(1);
   }
   async prepareFlightRestore(state: FlightState) {
-    await prepareTerrainFields(world.bodies.filter(body => bodySystem(body) === (state.systemId ?? 'solar')).map(body => body.id));
+    await this.prepareFlightSystem(this.dynamics?.config ?? world, state.systemId ?? "solar");
     if (state.walking) await initializeWalkingPhysics();
   }
   async walkFlight(): Promise<string | null> {
     if (!this.dynamics || !this.walker) return "飞船尚未就绪";
     if (this.aboardStarship) return this.switchStarshipHelm();
     if (!this.walking && this.dynamics.landingPhase === "landed") {
-      const dynamics = this.dynamics, walker = this.walker;
+      const dynamics = this.dynamics, walker = this.walker, revision = this.pilotRevision;
       await initializeWalkingPhysics();
-      if (this.dynamics !== dynamics || this.walker !== walker || !this.flying) return "航行状态已变化，请重新离舱";
+      if (!this.flying || this.dynamics !== dynamics || this.walker !== walker || this.pilotRevision !== revision
+        || this.aboardStarship || this.walking || dynamics.landingPhase !== "landed")
+        return "航行状态已变化，请重新离舱";
+      if (this.flightPaused) return "请先继续航行，再离舱";
     }
     const error = this.walking ? this.walker.board(this.dynamics) : this.walker.disembark(this.dynamics);
     if (!error) {
@@ -1674,20 +1897,30 @@ export class SolarScene {
         this.dynamics!.angularVelocity.set(0, 0, 0);
       } else {
         if (!this.helmAvailable) return "请沿引导线走到驾驶室前窗的驾驶台，落地后在 3 米内按 E 接管星舰";
-        this.stationInterior!.takeHelm();
-        this.dynamics!.camera = "cockpit";
+        if (this.dynamics!.landingPhase === "landed") this.transferToShuttle(this.dynamics!);
+        else {
+          this.stationInterior!.takeHelm();
+          this.dynamics!.camera = "cockpit";
+        }
       }
+      ++this.pilotRevision;
       this.flightControls?.setWalking(this.walking);
       this.flightControls?.clear();
       this.flightFrameDirty = true;
       this.updateFlightCamera(1);
       return null;
   }
-  setDestination(id: BodyId) {
-    if (this.walking) return;
-    if (this.dynamics && !this.dynamics.warping) this.dynamics.target = id;
+  // Command handlers can run between HUD samples, including while paused.
+  get warping() { return this.dynamics?.warping ?? false; }
+  setDestination(id: BodyId): boolean {
+    if (!this.flying || !this.dynamics || this.walking || this.warping) return false;
+    if (this.dynamics.target !== id) {
+      this.dynamics.target = id;
+      if (this.flightPaused) this.flightMetrics = 0;
+    }
     // Prefetch so the destination is already high resolution on arrival.
     this.touchSurfaceMap(id);
+    return true;
   }
   alignFlight() {
     if (this.walking) return;
@@ -1700,12 +1933,16 @@ export class SolarScene {
   async jumpFlight(): Promise<string | null> {
     if (!this.dynamics) return "飞船尚未就绪";
     if (this.walking) return "请先返回飞船，再启动跃迁";
-    const dynamics = this.dynamics, target = dynamics.target;
+    const dynamics = this.dynamics, target = dynamics.target, revision = this.pilotRevision;
+    const blocked = dynamics.warpBlockReason;
+    if (blocked) return blocked;
     const destination = dynamics.config.bodies.find(body => body.id === target)!;
     try {
-      await prepareTerrainFields(dynamics.config.bodies.filter(body => bodySystem(body) === bodySystem(destination)).map(body => body.id));
-    } catch { return '目的地地形加载失败，请检查连接后重试跃迁'; }
+      await this.prepareFlightSystem(dynamics.config, bodySystem(destination));
+    } catch { return '目的地资源加载失败，请检查连接后重试跃迁'; }
     if (!this.flying || this.dynamics !== dynamics || dynamics.target !== target) return '导航目标已变化，请重新启动跃迁';
+    if (this.walking) return this.inStation ? "请先接管星舰，再启动跃迁" : "请先返回飞船，再启动跃迁";
+    if (this.pilotRevision !== revision) return "驾驶状态已变化，请重新启动跃迁";
     const error = this.dynamics.startWarp();
     if (!error) this.flightFrameDirty = true;
     this.flightControls?.clear();
@@ -1717,11 +1954,24 @@ export class SolarScene {
   }
   setFlightCruiseSpeed(kmps: number): string | null {
     if (this.walking) return "请先返回飞船，再设置航速";
+    if (this.flightPaused) this.flightMetrics = 0;
     return this.dynamics?.setCruiseSpeed(kmps) ?? (this.dynamics ? null : "飞船尚未就绪");
   }
   setLowFlightSpeed(mps: number): string | null {
     if (this.walking) return "请先返回飞船，再设置航速";
+    if (this.flightPaused) this.flightMetrics = 0;
     return this.dynamics?.setLowFlightSpeed(mps) ?? (this.dynamics ? null : "飞船尚未就绪");
+  }
+  private transferToShuttle(ship: ShipDynamics) {
+    // Keep the local reference frame, approach and navigation target. Releasing
+    // the mobile helm restores TERRA at its designated Earth orbit.
+    this.stationInterior!.leave();
+    this.bridgeEarthShot = false;
+    this.explorerCamera = "third";
+    ship.camera = "chase";
+    this.flightControls?.clear();
+    this.resetFlightEffects(ship);
+    this.flightFrameDirty = true;
   }
   landFlight(): string | null {
     if (this.inStation) return this.switchStarshipHelm();
@@ -1733,7 +1983,12 @@ export class SolarScene {
       this.flightFrameDirty = true;
       this.dynamics.cancelLanding(); return null;
     }
+    const transfer = this.pilotingStarship && this.dynamics.landingPhase === "manual";
     const error = this.dynamics.landingPhase === "landed" ? this.dynamics.takeOff() : this.dynamics.startLanding();
+    if (!error && transfer) {
+      this.transferToShuttle(this.dynamics);
+      this.updateFlightCamera(1);
+    }
     if (!error) this.flightFrameDirty = true;
     return error;
   }
@@ -1797,10 +2052,39 @@ export class SolarScene {
     }
   }
   setFlightAssist(assist: boolean) {
-    if (this.dynamics && !this.walking) this.dynamics.assist = assist;
+    if (this.dynamics && !this.walking) {
+      this.dynamics.assist = assist;
+      if (this.flightPaused) this.flightMetrics = 0;
+    }
   }
+  /** Small discs share the star map's compact asset until a close approach.
+   * Loading a full-size surface for every neighbour can cost 171 MiB per 8K map. */
+  private streamFlightMap(model: PlanetModel, pixelRadius: number, localId: BodyId) {
+    const id = model.body.id;
+    const file = model.surfaceMap?.file;
+    if (!file) return;
+    if (pixelRadius >= 96 || this.dynamics!.target === id || this.textures.surface(file)) {
+      this.touchSurfaceMap(id, localId);
+      return;
+    }
+    const atlas = this.textures.atlasMap(id);
+    if (!atlas) return;
+    const texture = this.requestSurfaceMap(atlas.key, atlas.file).texture;
+    if (texture && model.mapUniforms?.detailMap.value !== texture) {
+      setSurfaceMap(model, texture, 1);
+      this.mapFades.delete(model);
+    }
+  }
+
   private updateSpaceWorld(environment: FlightEnvironment, surface = false) {
     const ship = this.dynamics!;
+    // Keep a completed Earth set on descent. Other surfaces and star systems
+    // have no use for it. Never park a half-uploaded batch behind ground work.
+    this.earthInDetailRange = false;
+    if ((ship.systemId !== "solar" || surface)
+      && (this.earthUpgrade || this.earthUpgradeAt > 0 || (this.earthHighMaps && environment.body.id !== "earth"))) {
+      this.releaseEarthUpgrade();
+    }
     // This ray renderer owns just one geometry/material. Release it when its
     // system leaves the active flight; a later return creates fresh resources.
     for (const model of [...this.flightModels]) {
@@ -1813,15 +2097,24 @@ export class SolarScene {
       this.flightModelById.delete(model.body.id);
       this.flightModels.splice(this.flightModels.indexOf(model), 1);
     }
-    this.renderer.domElement.dataset.blackHoleResources = String(this.flightModels.some(model => model.body.kind === "black-hole"));
+    publishMetric(this.renderer.domElement, "blackHoleResources", String(this.flightModelById.has("gargantua")));
     if (!surface) this.renderer.domElement.dataset.spaceUpdates = String(++this.spaceUpdates);
     const pixelsPerRadian = this.flightHeight * this.renderer.getPixelRatio()
       / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    // Allow a margin for the chase camera's upcoming pose. Geometry always
+    // uses Three's current frustum, this cone only limits texture streaming.
+    this.streamDirection.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const streamCos = Math.cos(Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
+      * Math.hypot(1, this.camera.aspect)) + 0.12);
+    if (!surface && !this.asteroidBelt && ship.systemId === "solar") {
+      this.asteroidBelt = createAsteroidBelt(ship.config.unitsKm, ship.config.auKm);
+      this.flightRoot.add(this.asteroidBelt);
+    }
     if (!surface && this.asteroidBelt) {
       this.asteroidBelt.visible = ship.systemId === "solar";
       this.asteroidBelt.position.copy(ship.position).negate();
-      this.container.dataset.asteroidBelt = String(this.asteroidBelt.visible);
-    }
+      publishMetric(this.container, "asteroidBelt", String(this.asteroidBelt.visible));
+    } else if (!surface) publishMetric(this.container, "asteroidBelt", "false");
     // CPU positions remain in double precision. GPU objects are relative to the ship.
     for (const model of this.flightModels) model.group.visible = false;
     const stars = ship.activeBodies.filter(body => body.kind === "star" || body.kind === "black-hole");
@@ -1832,7 +2125,8 @@ export class SolarScene {
     for (const body of ship.activeBodies) {
       // The local deck replaces the surrounding megastructure while inside it.
       if (this.aboardStarship && body.id === "earth-station") continue;
-      if (surface && (body.id === environment.body.id || body.id === localStar.id)) continue;
+      // A local sun disc cannot stand in for the resolved accretion disk.
+      if (surface && (body.id === environment.body.id || (body.id === localStar.id && body.kind === "star"))) continue;
       this.flightRelative.fromArray(body.position).sub(ship.position);
       const observerDistance = this.inStation
         ? this.flightRelative.distanceTo(this.camera.position) : this.flightRelative.length();
@@ -1844,21 +2138,34 @@ export class SolarScene {
       if (model.group.parent !== parent) parent.add(model.group);
       model.group.position.copy(this.flightRelative);
       model.group.visible = true;
+      // The same 3D weather volume is sampled from both sides of the
+      // atmosphere. A hidden planet must not come back with an old cloud map.
+      if (model.body.hostStarId === "gargantua") {
+        for (const uniform of model.timeUniforms) uniform.value = ship.elapsed;
+      }
       this.configureModelLighting(model);
       this.updateModelLighting(model);
       if (surface || this.inStation) celestialBodies.push(body.id);
       // Maps stream in as bodies grow beyond a few pixels; far ones keep the procedural fallback.
-      if (!surface && pixelRadius > 4) this.touchSurfaceMap(model.body.id, environment.body.id);
+      const stream = !surface && pixelRadius > 4 && (this.inStation || body.id === ship.target
+        || this.streamDirection.dot(this.flightRelative) + body.radius * 1.2 >= observerDistance * streamCos);
+      if (stream) {
+        this.streamFlightMap(model, pixelRadius, environment.body.id);
+      }
       const lod = pixelRadius < 8 ? this.tinySphere : pixelRadius < 100 ? this.distantSphere : pixelRadius < 280 ? this.mediumSphere : pixelRadius < 700 ? this.largeSphere : undefined;
       for (const sphere of this.flightSpheres.get(model)!) sphere.geometry = lod ?? this.flightGeometries.get(sphere)!;
       // The local globe and collision mesh own ground detail; clouds stay overhead.
       // Planetary atmospheres belong to surface views and station windows;
       // stellar coronae and magnetospheres remain visible during space flight.
       if (model.layers.atmosphere) model.layers.atmosphere.visible = pixelRadius > 12
-        && (surface || this.inStation || model.body.kind === "star")
+        && (surface || this.inStation || model.body.kind === "star" || ship.systemId === "black-hole")
         && (model.body.id !== environment.body.id || !this.surfaceScene.usesAtmosphere(ship, environment));
       if (model.layers.clouds) model.layers.clouds.visible = pixelRadius > 12;
       if (body.id === "earth") {
+        // A distant Earth can be just a few pixels wide from the Moon. Use
+        // physical range too, so reduced render scale never drops a near orbit.
+        this.earthInDetailRange = !surface && (angularRadius >= 1 / 3
+          || (ship.target === "earth" && angularRadius >= 1 / 8) || (stream && pixelRadius >= 96));
         const uniforms = (model.surface.material as THREE.ShaderMaterial).uniforms;
         uniforms.flatClouds.value = Number(pixelRadius < 280);
         uniforms.terrainDetail.value = Number(pixelRadius >= 280);
@@ -1869,8 +2176,8 @@ export class SolarScene {
         this.updateCloudShadow(model);
       }
     }
-    this.renderer.domElement.dataset.surfaceCelestialBodies = JSON.stringify(celestialBodies);
-    if (this.inStation) this.renderer.domElement.dataset.stationCelestialBodies = JSON.stringify(celestialBodies);
+    publishMetric(this.renderer.domElement, "surfaceCelestialBodies", JSON.stringify(celestialBodies));
+    if (this.inStation) publishMetric(this.renderer.domElement, "stationCelestialBodies", JSON.stringify(celestialBodies));
   }
 
   /** Take resident asset references without streaming global terrain detail. */
@@ -1916,8 +2223,8 @@ export class SolarScene {
         this.spaceScene.add(this.surfaceScene.sky, this.flightLight.mesh, this.flightSun);
       this.updateSpaceWorld(environment);
       this.updateStellarSources(ship);
-      this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment);
-      this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment);
+      this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples);
+      this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
       interior.configureLighting(lightingQuality(this.quality, this.compactTextures, this.renderBudget.effectLevel, this.graphics));
       interior.updateLighting(this.stellarSamples, this.stationSpaceRotation,
         ship.systemId === "solar" ? this.earthshine.sample(ship.config, ship.position) : undefined);
@@ -1926,13 +2233,13 @@ export class SolarScene {
       this.ship.group.visible = false;
       if (this.starshipHull) this.starshipHull.visible = false;
       this.warpEffect.mesh.visible = false;
-      this.renderer.domElement.dataset.renderMode = "station";
-      this.renderer.domElement.dataset.spaceWorkActive = "true";
-      this.renderer.domElement.dataset.exploration = this.pilotingStarship ? "starship" : "station";
-      this.renderer.domElement.dataset.physicsEngine = this.pilotingStarship ? "flight" : "station-collision";
-      this.renderer.domElement.dataset.stationZone = interior.zone;
-      this.renderer.domElement.dataset.stationPositionM = JSON.stringify(interior.positionM.toArray());
-      this.renderer.domElement.dataset.stationCamera = interior.cameraView;
+      publishMetric(this.renderer.domElement, "renderMode", "station");
+      publishMetric(this.renderer.domElement, "spaceWorkActive", "true");
+      publishMetric(this.renderer.domElement, "exploration", this.pilotingStarship ? "starship" : "station");
+      publishMetric(this.renderer.domElement, "physicsEngine", this.pilotingStarship ? "flight" : "station-collision");
+      publishMetric(this.renderer.domElement, "stationZone", interior.zone);
+      publishMetric(this.renderer.domElement, "stationPositionM", JSON.stringify(interior.positionM.toArray()));
+      publishMetric(this.renderer.domElement, "stationCamera", interior.cameraView);
       this.renderer.domElement.setAttribute("aria-label", this.pilotingStarship ? "星舰驾驶：WASD 推力与平移，R/F 升降，Q/E 翻滚，鼠标指向或方向键转向，空格刹车，X 离开驾驶座" : "星舰舱内探索：WASD 行走，Shift 奔跑，空格跳跃，驾驶台附近按 E 接管");
       return;
     }
@@ -1951,30 +2258,47 @@ export class SolarScene {
       (mode === "surface" ? this.surfaceCelestialScene : this.spaceScene).add(this.flightSun);
       if (mode === "space") this.resumeSpaceWork();
     }
-    this.renderer.domElement.dataset.renderMode = mode;
-    this.renderer.domElement.dataset.spaceWorkActive = String(mode === "space");
+    publishMetric(this.renderer.domElement, "renderMode", mode);
+    publishMetric(this.renderer.domElement, "spaceWorkActive", String(mode === "space"));
     if (mode === "surface") {
-      if (previousMode !== "surface" || this.surfaceMapBody !== environment.body.id) this.resumeSpaceWork();
-      this.touchSurfaceMap(environment.body.id, environment.body.id);
-      this.snapshotSurfaceMaps(environment.body.id);
+      const id = environment.body.id;
+      if (previousMode !== "surface" || this.surfaceMapBody !== id) {
+        // The ground shader uses the global texture. Drop the four close-orbit
+        // tiles (and invalidate in-flight requests) before entering its pass.
+        if (previousMode !== "surface") this.earthDetails.forEach(detail => detail.clearTiles());
+        this.resumeSpaceWork();
+        this.touchSurfaceMap(id, id);
+        this.snapshotSurfaceMaps(id);
+      } else if (SURFACE_MAPS[id] && !this.textures.surface(SURFACE_MAPS[id]?.file)) {
+        this.touchSurfaceMap(id, id); // retry a failed load after the cache's cooldown
+      }
     }
     this.updateSpaceWorld(environment, mode === "surface");
     this.updateStellarSources(ship);
-    // Use the same 24 m surface lander as walking, growing smoothly back to flight scale on ascent.
+    // The local 24 m lander and the 10 km orbital representation share one
+    // silhouette. Interpolate in log space to keep the camera outside the
+    // fuselage and avoid a several-hundred-fold size jump on final approach.
     const surfaceHull = environment.profile.solid
       ? 1 - THREE.MathUtils.smoothstep(environment.groundAltitudeKm, 0, 2) : 0;
     const landerScale = ship.scale.metresToUniverseDistance(24) / this.ship.hullLength;
-    const scale = this.renderedShipScale = THREE.MathUtils.lerp(this.shipScale, landerScale, surfaceHull);
+    const flightSize = !this.aboardStarship && environment.profile.solid
+      ? THREE.MathUtils.smoothstep(environment.groundAltitudeKm, 2, 78) : 1;
+    const previousScale = this.renderedShipScale;
+    const scale = this.renderedShipScale = flightSize === 1 ? this.shipScale
+      : landerScale * Math.pow(this.shipScale / landerScale, flightSize);
     const surfaceView = environment.profile.solid ? 1-THREE.MathUtils.smoothstep(environment.groundAltitudeKm,20,50) : 0;
-    this.ship.group.position.set(0, this.ship.landingFootOffset * surfaceView
+    this.ship.group.position.set(0, this.ship.landingFootOffset * surfaceHull
       - ship.scale.kilometresToUniverseDistance(LANDING_CLEARANCE_KM) / scale * surfaceHull, 0).applyQuaternion(ship.orientation);
     this.ship.group.scale.setScalar(1);
     const attitude = ship.orientation.clone().multiply(this.bankRotation.setFromAxisAngle(this.flightAxis, ship.bank));
     this.ship.group.quaternion.copy(attitude);
-    this.ship.group.visible = !this.aboardStarship && ship.camera === "chase" && !ship.warping && !this.walking;
+    const exterior = !this.aboardStarship && ship.camera === "chase" && !ship.warping && !this.walking;
+    const parked = exterior && mode === "surface" && ship.landingPhase === "landed";
+    this.ship.group.visible = exterior && !parked;
     if (this.aboardStarship) {
       if (!this.starshipHull) {
-        this.starshipHull = createStationModel(getBody("earth-station")).group;
+        this.starshipHull = createPilotedHull(this.flightModelById.get("earth-station")?.group
+          ?? this.models.get("earth-station")?.group);
         this.finishStarshipHull(this.starshipHull);
         this.starshipHull.traverse(object => {
           if (object instanceof THREE.Mesh) {
@@ -1988,46 +2312,36 @@ export class SolarScene {
       this.starshipHull.quaternion.copy(ship.orientation);
       this.starshipHull.scale.setScalar(4);
     } else if (this.starshipHull) this.starshipHull.visible = false;
-    const cameraScale = THREE.MathUtils.lerp(THREE.MathUtils.lerp(this.shipScale, 0.000015, surfaceView), scale, surfaceHull);
-    const chaseY = THREE.MathUtils.lerp(THREE.MathUtils.lerp(this.aboardStarship ? 3.1 : 1.2, 0.19, surfaceView), this.ship.hullLength * 0.35, surfaceHull);
-    const chaseZ = THREE.MathUtils.lerp(THREE.MathUtils.lerp(9 + this.flightBoost * 0.6, 0.72, surfaceView),
-      this.ship.hullLength * 1.4 * Math.max(1, 1 / this.camera.aspect), surfaceHull);
+    const cameraScale = scale * (this.aboardStarship ? 1 : Math.max(1, 0.78 / this.camera.aspect));
+    // Keep the disk above and beside the ship in the narrow gap between
+    // touch controls. Only the local chase camera moves, never the sky.
+    const tidalView = ship.systemId === "black-hole" && !this.aboardStarship ? surfaceView : 0;
+    const portrait = tidalView * (1 - THREE.MathUtils.smoothstep(this.camera.aspect, 0.55, 1.12));
+    const lateral = THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(this.camera.aspect / 1.95, 0.22, 1), tidalView);
+    const chaseX = this.aboardStarship ? 2.6 : THREE.MathUtils.lerp(0.53, 0.84, surfaceHull) * lateral;
+    // Leave the top of a newly approached planet below the navigation bar.
+    // A portrait touch panel needs the ship closer to the centre as well.
+    const orbitalY = THREE.MathUtils.lerp(1.52, 2.36, THREE.MathUtils.smoothstep(this.camera.aspect, 0.6, 1.4));
+    const chaseY = this.aboardStarship ? 3.1 : THREE.MathUtils.lerp(orbitalY, 1.45 - 0.92 * portrait * surfaceHull, surfaceView);
+    const chaseZ = this.aboardStarship ? 9 + this.flightBoost * 0.6
+      : THREE.MathUtils.lerp(5.55 + this.flightBoost * 0.55, 4.75, surfaceHull);
     if (!this.walking) {
-      const offset = new THREE.Vector3(this.aboardStarship && ship.camera === "chase" ? 2.6 : 0,
+      const offset = new THREE.Vector3(ship.camera === "chase" ? chaseX : 0,
         ship.camera === "chase" ? chaseY : 0,ship.camera === "chase" ? chaseZ : 0).multiplyScalar(cameraScale).applyQuaternion(ship.orientation);
       if (ship.camera === "chase") {
+        if (previousScale !== scale) this.camera.position.multiplyScalar(scale / previousScale);
+        if (!this.aboardStarship) frameChaseClimb(offset, attitude, environment, portrait);
         this.camera.position.lerp(offset, blend);
-        // Keep the chase camera in the pilot's altitude band, including a steep descent.
-        // A several-hundred-km hull framing offset must not move the sky back into space.
-        if (environment.body.atmosphereKm && environment.altitudeKm < environment.body.atmosphereKm * 4) {
-          const relative = ship.position.clone().sub(new THREE.Vector3().fromArray(environment.body.position));
-          const near = 1 - THREE.MathUtils.smoothstep(environment.altitudeKm, environment.body.atmosphereKm, environment.body.atmosphereKm * 4);
-          const maxOffsetKm = THREE.MathUtils.lerp(1200, Math.max(0.02, environment.altitudeKm * 0.15), near);
-          const limit = maxOffsetKm / ship.config.unitsKm;
-          const radialOffset = this.camera.position.dot(environment.outward);
-          if (Math.abs(radialOffset) > limit) {
-            const distance = this.camera.position.length();
-            const tangent = this.camera.position.clone().addScaledVector(environment.outward, -radialOffset);
-            if (tangent.lengthSq() < 1e-12) tangent.set(1, 0, 0).applyQuaternion(attitude).projectOnPlane(environment.outward);
-            const radial = THREE.MathUtils.clamp(radialOffset, -limit, limit);
-            this.camera.position.copy(tangent.normalize().multiplyScalar(Math.sqrt(Math.max(0, distance * distance - radial * radial))))
-              .addScaledVector(environment.outward, radial);
-          }
-          const cameraRadial = relative.clone().add(this.camera.position);
-          const minRadius = environment.body.radius + Math.max(environment.groundHeightKm + 0.002, environment.altitudeKm - maxOffsetKm) / ship.config.unitsKm;
-          const maxRadius = environment.body.radius + (environment.altitudeKm + maxOffsetKm) / ship.config.unitsKm;
-          cameraRadial.clampLength(minRadius, Math.max(minRadius, maxRadius));
-          this.camera.position.copy(cameraRadial.sub(relative));
-        }
+        const nearAtmosphere = constrainChaseCamera(this.camera.position, attitude, ship, environment);
         this.camera.up.set(0, 1, 0).applyQuaternion(attitude);
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.orientation);
-        const nearAtmosphere = environment.body.atmosphereKm
-          ? 1 - THREE.MathUtils.smoothstep(environment.altitudeKm, environment.body.atmosphereKm, environment.body.atmosphereKm * 4) : 0;
         this.camera.up.lerp(environment.outward, nearAtmosphere * Math.pow(forward.dot(environment.outward), 2)).normalize();
-        const lookAhead = (this.aboardStarship ? 0.8 : 5) * cameraScale * (1 - nearAtmosphere * Math.abs(forward.dot(environment.outward)) * 0.92);
+        const orbitalAim = orbitalY / (this.photoMode ? 0.18 : 0.145) - 5.55;
+        const aimDistance = this.aboardStarship ? 0.8 : THREE.MathUtils.lerp(orbitalAim, 2.65, surfaceView);
+        const lookAhead = aimDistance * cameraScale * (1 - nearAtmosphere * Math.abs(forward.dot(environment.outward)) * 0.92);
         const lookTarget = forward.multiplyScalar(lookAhead);
         const hullTarget = this.ship.group.position.clone().multiplyScalar(scale)
-          .addScaledVector(environment.outward, this.ship.hullLength * 0.1 * scale);
+          .addScaledVector(environment.outward, this.ship.hullLength * (ship.systemId === "black-hole" ? 0.42 * cameraScale : 0.1 * scale));
         this.camera.lookAt(lookTarget.lerp(hullTarget, surfaceHull));
       } else {
         this.camera.position.copy(offset);
@@ -2056,7 +2370,8 @@ export class SolarScene {
       this.camera.up.copy(this.localRenderCamera.up);
       this.camera.fov = this.localRenderCamera.fov;
     } else {
-      this.explorerView.group.visible = false;
+      if (parked) this.explorerView.updateParked(ship, environment.outward);
+      else this.explorerView.group.visible = false;
       this.localRenderCamera.copy(this.camera, false);
       this.localRenderCamera.position.copy(ship.localPositionM)
         .addScaledVector(this.camera.position, scaleUnits.metresPerUnit);
@@ -2065,23 +2380,23 @@ export class SolarScene {
     this.localRenderCamera.far = Math.max(1e7, environment.body.radius * scaleUnits.metresPerUnit * 4);
     this.localRenderCamera.updateProjectionMatrix();
     const localFrame = this.walking ? this.walker!.localFrame : ship.localFrame;
-    this.renderer.domElement.dataset.localOrigin = JSON.stringify(localFrame!.originUniverse);
-    this.renderer.domElement.dataset.localPositionM = JSON.stringify((this.walking ? this.walker!.localPositionM : ship.localPositionM).toArray());
-    this.renderer.domElement.dataset.physicsEngine = this.walking ? "rapier" : "flight";
-    this.renderer.domElement.dataset.terrainWorker = this.walker?.terrainWorkerState ?? "idle";
-    this.renderer.domElement.dataset.exploration = this.pilotingStarship ? "starship" : this.walking ? "walking" : "ship";
+    publishMetric(this.renderer.domElement, "localOrigin", JSON.stringify(localFrame!.originUniverse));
+    publishMetric(this.renderer.domElement, "localPositionM", JSON.stringify((this.walking ? this.walker!.localPositionM : ship.localPositionM).toArray()));
+    publishMetric(this.renderer.domElement, "physicsEngine", this.walking ? "rapier" : "flight");
+    publishMetric(this.renderer.domElement, "terrainWorker", this.walker?.terrainWorkerState ?? "idle");
+    publishMetric(this.renderer.domElement, "exploration", this.pilotingStarship ? "starship" : this.walking ? "walking" : "ship");
     this.renderer.domElement.setAttribute("aria-label", this.walking
       ? "地表探索：WASD 行走，Shift 奔跑，空格跳跃，方向键或拖动看向，E 返回飞船"
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
-    if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun, this.walking ? this.walker : undefined, environment);
-    else this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment);
-    this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment);
+    if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun, this.walking ? this.walker : undefined, environment, this.stellarSamples);
+    else this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples);
+    this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);
     this.ship.gear.visible = ship.landingPhase !== "manual" || (environment.profile.solid && environment.groundAltitudeKm < 1);
   }
-  private animateFlight(delta: number, time: number) {
+  private animateFlight(delta: number, time: number, frameSeconds: number) {
     const ship = this.dynamics!;
-    const input = this.flightControls!.read();
+    let input = this.flightControls!.read();
     if (!this.flightPaused) {
       if (this.inStation) {
         this.stationInterior!.step(delta, input);
@@ -2092,27 +2407,39 @@ export class SolarScene {
         // The parked ship advances its clock and cooldown with no pilot input.
         ship.step(delta, { ...input, throttle: 0, strafe: 0, lift: 0, yaw: 0, pitch: 0,
           roll: 0, boost: false, brake: false, mouseX: 0, mouseY: 0 });
-      } else ship.step(delta, input);
+      } else ship.stepPilotFrame(frameSeconds, input);
+    }
+    // Manual contact bypasses L. With R held, a second physics substep can
+    // already have started takeoff before the next frame is rendered.
+    const transfer = this.pilotingStarship && ship.landingPhase !== "manual";
+    if (transfer) {
+      this.transferToShuttle(ship);
+      input = emptyInput();
     }
     if (!this.flightPaused) this.flightBoost = THREE.MathUtils.lerp(this.flightBoost,
       !this.walking && input.boost && ship.velocity.length() > 0 && !ship.warping ? 1 : 0, 1 - Math.exp(-delta * 4));
     if (this.bridgeView && this.stationInterior!.updateInstruments(ship,
       this.pilotingStarship && !this.flightPaused ? input : emptyInput(), time)) this.flightFrameDirty = true;
-    const exhaust = this.flightPaused || ship.warping ? 0.1 : input.boost && input.throttle > 0 ? 2.4 : input.throttle > 0 ? 1 : 0.22;
-    this.ship.exhaust.scale.z = THREE.MathUtils.lerp(this.ship.exhaust.scale.z, exhaust, 1 - Math.exp(-delta * 10));
+    const exhaust = ship.warping ? 0.1 : input.boost && input.throttle > 0 ? 2.4 : input.throttle > 0 ? 1 : this.idleExhaust;
+    if (!this.flightPaused)
+      this.ship.exhaust.scale.z = THREE.MathUtils.lerp(this.ship.exhaust.scale.z, exhaust, 1 - Math.exp(-delta * 10));
+    this.ship.exhaust.visible = ship.landingPhase !== "landed" && !ship.warping;
+    this.ship.updateEngines(ship.elapsed);
     // Freeze the camera as well as physics. Re-blending a chase offset outside
     // the allowed altitude band caused perpetual projection drift while paused.
     // Rendering reads the same terrain and atmosphere sample after physics and any system transition.
     const environment = ship.environment;
-    this.updateFlightCamera(this.flightPaused ? 0 : 1 - Math.exp(-delta * 9), environment);
-    if (!this.flightPaused && !this.paused && (this.inStation || this.renderPolicy.mode === "space"))
+    this.updateFlightCamera(transfer ? 1 : this.flightPaused ? 0 : 1 - Math.exp(-delta * 9), environment);
+    if (!this.flightPaused && (this.inStation || this.renderPolicy.mode === "space" || ship.systemId === "black-hole"))
       for (const model of this.flightModels) {
         if (!model.group.visible) continue;
         // Keep surface features fixed in the collision frame while flying; clouds still drift.
         for (const { object, rate } of model.spinning)
           if (object !== model.surface) object.rotation.y += rate * delta;
         this.updateCloudShadow(model);
-        for (const uniform of model.timeUniforms) uniform.value += delta;
+        if (model.body.hostStarId !== "gargantua") {
+          for (const uniform of model.timeUniforms) uniform.value += delta;
+        }
       }
     const target = ship.config.bodies.find((b) => b.id === ship.target)!;
     this.flightRelative.copy(ship.targetRelative);
@@ -2123,7 +2450,8 @@ export class SolarScene {
     this.flightTargetHandler?.({ ...tracking, target: ship.target, deceleration: ship.deceleration,
       aimX: aim.x, aimY: aim.y, steering: aim.active && !this.flightPaused,
       width: this.flightWidth, height: this.flightHeight });
-    if (time - this.flightMetrics < 150) return environment;
+    if (this.flightMetrics > 0 && time - this.flightMetrics < 150 && !(this.flightPaused && this.flightFrameDirty))
+      return environment;
     this.flightMetrics = time;
     // The offset chase camera has a different azimuth; the vessel's heading
     // must agree with its physical bridge instruments in either camera view.
@@ -2167,7 +2495,15 @@ export class SolarScene {
     return environment;
   }
 
+  private setObservationLimits() {
+    const id = this.currentModel?.body.id;
+    const base = id === "gargantua" ? 50 : id === "echo-pulsar" ? 20 : id === "saturn" ? 12 : 7;
+    this.controls.maxDistance = Math.max(base, this.viewPosition("overview").length() * 1.3);
+  }
+
   private viewPosition(view: View): THREE.Vector3 {
+    const shortScreen = this.flightWidth < 1050 && this.flightHeight < 660 && !this.photoMode;
+    const fit = Math.max(shortScreen ? 1.27 : 1, (this.photoMode ? 0.95 : 1.09) / Math.max(0.28, this.camera.aspect));
     if (this.currentModel?.body.kind === "station") return {
       overview: new THREE.Vector3(2.8, 1.35, 2.3).multiplyScalar(Math.max(1, 1 / this.camera.aspect)),
       close: new THREE.Vector3(1.7, 0.64, 1.35).multiplyScalar(Math.max(1, 0.8 / this.camera.aspect)),
@@ -2193,16 +2529,38 @@ export class SolarScene {
       }[view];
     }
     if (this.currentModel?.body.id === "mars" && view === "overview")
-      return new THREE.Vector3(0, 1.2, 3.72);
+      return new THREE.Vector3(0, 1.2, 3.72).multiplyScalar(fit);
+    if (this.currentModel?.body.hostStarId === "gargantua" && view === "night") {
+      // Leave a clear sightline to the shadow, even with the two expanded
+      // control docks. On a phone the upper sky has more room than the sides.
+      const portrait = this.camera.aspect < 1.12;
+      const orbit = this.currentModel.body.orbitRadiusKm!;
+      const distance = 4.98 * fit;
+      const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+      const dock = this.photoMode ? 0 : this.flightWidth <= 800 ? Math.max(142, this.flightWidth * 0.25) + 8
+        : Math.min(302, Math.max(230, this.flightWidth * 0.19) + 12);
+      const horizontal = tanHalf * (this.flightWidth - 2 * dock) / Math.max(1, this.flightHeight);
+      const right = new THREE.Vector3().crossVectors(this.sunDirection, this.camera.up).normalize();
+      const above = new THREE.Vector3().crossVectors(right, this.sunDirection).normalize();
+      const shadow = getBody("gargantua").radiusKm / orbit;
+      const x = portrait ? 0 : THREE.MathUtils.clamp(horizontal - 1.36 * shadow, 0.12, 0.42);
+      const separation = 1 / distance + shadow + 0.04;
+      const y = portrait ? Math.max(0.217, separation) : this.photoMode ? 0.058
+        : THREE.MathUtils.clamp(Math.sqrt(Math.max(0, separation ** 2 - x ** 2)), 0.135, 0.218);
+      const parallax = 1 + distance * this.currentModel.body.radiusKm / orbit;
+      return this.sunDirection.clone().negate().addScaledVector(right, x * parallax)
+        .addScaledVector(above, y * parallax).setLength(distance);
+    }
     const vectors: Record<View, THREE.Vector3> = {
-      overview: new THREE.Vector3(0, 0.3, 3.9),
+      overview: new THREE.Vector3(0, 0.3, 3.9).multiplyScalar(fit),
       close: new THREE.Vector3(0, 0.14, 1.85),
-      night: new THREE.Vector3(3.6, 0.45, -1.2),
+      night: new THREE.Vector3(3.6, 0.45, -1.2).multiplyScalar(fit),
     };
     return vectors[view];
   }
 
   setView(view: View) {
+    this.observationView = view;
     this.targetPosition = this.viewPosition(view);
   }
 
@@ -2260,6 +2618,7 @@ export class SolarScene {
       .normalize().toArray();
   }
   zoom(factor: number) {
+    this.observationView = null;
     this.targetPosition = null;
     const distance = THREE.MathUtils.clamp(
       this.camera.position.length() * factor,
@@ -2269,6 +2628,7 @@ export class SolarScene {
     this.camera.position.setLength(distance);
   }
   rotate(horizontal: number, vertical: number) {
+    this.observationView = null;
     this.targetPosition = null;
     this.camera.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), horizontal);
     const right = new THREE.Vector3()
@@ -2288,6 +2648,8 @@ export class SolarScene {
 
   dispose() {
     this.destroyed = true;
+    this.earthBatch?.abort();
+    this.earthUpgrade?.abort();
     this.starMap?.dispose();
     this.walker?.reset();
     this.stationInterior?.dispose();
@@ -2295,6 +2657,13 @@ export class SolarScene {
     this.photoCapture?.reject(new Error("场景已关闭，照片未能生成"));
     this.photoCapture = undefined;
     this.resumeSpaceWork();
+    // These own their buffers. Detach them before collecting the remaining
+    // scene resources so every material and geometry emits one dispose event.
+    this.galaxySky.mesh.removeFromParent();
+    this.surfaceGalaxySky.mesh.removeFromParent();
+    this.surfaceScene.group.removeFromParent();
+    this.surfaceScene.sky.removeFromParent();
+    this.skyFrame.dispose();
     this.galaxySky.dispose();
     this.surfaceGalaxySky.dispose();
     this.surfaceScene.dispose();
@@ -2333,6 +2702,8 @@ export class SolarScene {
     this.surfaceCelestialScene.traverse(collect);
     this.surfaceWorldScene.traverse(collect);
     this.shipScene.traverse(collect);
+    this.observedDisk?.group.traverse(collect);
+    this.earthChart?.group.traverse(collect);
     this.models.forEach((model) => model.group.traverse(collect));
     for (const model of [...this.models.values(), ...this.flightModels])
       model.ownedTextures?.forEach(texture => texture.dispose());

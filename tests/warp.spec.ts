@@ -52,18 +52,41 @@ test("4K 银河实际渲染，真实距离与键盘跃迁、暂停、中止和�
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(page.locator("#flight-distance")).toHaveText(distance);
   await expect(page.locator("#warp-progress")).toHaveAttribute("style", progress!);
+  const resume = page.locator("#flight-resume");
+  const home = page.locator(".header .brand");
+  await expect(resume).toBeDisabled();
+  await home.click();
+  // Simulate change events queued by a native picker before the HUD locked.
+  await page.evaluate(() => {
+    for (const [id, value] of [["star-system", "black-hole"], ["satellite-target", "moon"]]) {
+      const select = document.querySelector<HTMLSelectElement>(`#${id}`)!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await expect(page).toHaveURL(/#planet=mars$/);
+  await expect(page.locator("#star-system")).toHaveValue("solar");
+  await expect(page.locator("#satellite-target")).toHaveValue("");
+  await expect(page.locator('button[data-body="mars"]')).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("#flight-target")).toHaveText("火星");
   await page.getByRole("button", { name: "保存航行", exact: true }).click();
   await expect(page.locator("#flight-storage")).toHaveText("已保存 · 服务端");
+  await expect(resume).toBeDisabled();
   const midway = await (await page.request.get("/api/flight/save")).json();
   expect(midway.state.version).toBe(2);
   expect(midway.state.target).toBe("mars");
   await page.screenshot({ path: info.outputPath("warp-transit.png") });
   await page.getByRole("button", { name: "中止跃迁", exact: true }).click();
   await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "cooldown");
+  await expect(resume).toBeEnabled();
+  await expect(page.locator("#flight-engine-hint")).toContainText("W 推进");
   await page.getByRole("button", { name: "保存航行", exact: true }).click();
   await expect(page.locator("#flight-storage")).toHaveText("已保存 · 服务端");
   const interrupted = await (await page.request.get("/api/flight/save")).json();
   expect(interrupted.state.position).toEqual(midway.state.position);
+  await home.click();
+  await expect(page).toHaveURL(/#planet=earth$/);
+  await expect(page.locator("#flight-target")).toHaveText("地球");
   await page.getByRole("button", { name: "继续航行", exact: true }).click();
   await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "ready", { timeout: 30000 });
   expect(errors).toEqual([]);

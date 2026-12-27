@@ -25,7 +25,7 @@ async function restore(page: Page, state: unknown) {
 }
 
 test("星舰驾驶室接管、自由飞行、外部视角、舰内走动与移动后恢复", async ({ page }, info) => {
-  test.setTimeout(600000);
+  test.setTimeout(840000);
   await page.setViewportSize(info.project.name === "mobile" ? { width: 393, height: 700 } : { width: 960, height: 640 });
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -107,5 +107,39 @@ test("星舰驾驶室接管、自由飞行、外部视角、舰内走动与移�
   const lunar = await checkpoint(page);
   expect(lunar.stationVisit.vessel).toBe(true);
   expect(lunar.target).toBe("moon");
+
+  // Continue from the real warp and the same helm. The orbital vessel must
+  // give way to the lander before descent so E reaches the surface, not X's cabin.
+  const mobile = info.project.name === "mobile";
+  await page.locator("#flight-pause").click();
+  await expect(page.locator("#starship-helm")).toBeEnabled();
+  if (mobile) await page.locator("#starship-helm").click();
+  else await page.keyboard.press("KeyE");
+  await expect(canvas).toHaveAttribute("data-exploration", "starship");
+  await expect(page.locator("#flight-land")).toHaveText("转乘穿梭机着陆");
+  if (mobile) await page.locator("#flight-land").click();
+  else await page.keyboard.press("KeyL");
+  await expect(canvas).toHaveAttribute("data-exploration", "ship");
+  await expect(canvas).not.toHaveAttribute("data-station-zone");
+  await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "descending");
+  await expect(page.locator(".flight-title h2")).toContainText("VOYAGER");
+  await expect(page.locator("#starship-helm")).toBeHidden();
+  await expect(page.locator("#flight-camera")).toContainText("切换座舱视角");
+  await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "landed", { timeout: 150000 });
+  await expect(page.locator("#walking-planet")).toContainText("月球");
+  await expect(page.locator("#flight-exit")).toBeEnabled();
+  if (mobile) await page.locator("#flight-exit").click();
+  else await page.keyboard.press("KeyE");
+  await expect(canvas).toHaveAttribute("data-exploration", "walking");
+  await expect(page.locator("#walking-planet")).toHaveText("月球 · 舱外探索");
+  await expect(page.locator("#flight-land")).toBeEnabled();
+  if (mobile) await page.locator("#flight-land").click();
+  else await page.keyboard.press("KeyE");
+  await expect(canvas).toHaveAttribute("data-exploration", "ship");
+  await page.locator("#flight-pause").click();
+  const parked = await checkpoint(page);
+  expect(parked).toMatchObject({ target: "moon", landedBody: "moon", camera: "chase" });
+  expect(parked.stationVisit).toBeUndefined();
+  expect(parked.walking).toBeUndefined();
   expect(errors).toEqual([]);
 });

@@ -29,7 +29,8 @@ test("底图加载后的实际地表材质接收方向投影，光线变化移�
     renderer.setSize(128, 128); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     const hdr = new HdrPipeline(renderer); hdr.configure(lightingQuality("standard"), true);
-    const surface = new SurfaceScene(); surface.configureLighting(lightingQuality("standard"));
+    const caster = new THREE.Mesh(new THREE.SphereGeometry(1.2, 16, 12), new THREE.MeshStandardMaterial({ color: 0x444444 }));
+    const surface = new SurfaceScene(caster); surface.configureLighting(lightingQuality("standard"));
     const map = new THREE.DataTexture(new Uint8Array([160, 110, 75, 255]), 1, 1);
     map.colorSpace = THREE.SRGBColorSpace; map.needsUpdate = true;
     surface.setHorizonMap("moon", map, new THREE.Matrix3());
@@ -38,12 +39,16 @@ test("底图加载后的实际地表材质接收方向投影，光线变化移�
     camera.up.copy(up); camera.lookAt(ship.localPositionM);
     const sunlight = new THREE.PointLight(0xffffff, 2.5, 0, 0);
     sunlight.position.fromArray(sun.position).sub(ship.position);
-    surface.update(ship, camera, sunlight);
-    const scene = new THREE.Scene(); scene.add(surface.group);
-    const caster = new THREE.Mesh(new THREE.SphereGeometry(1.2, 16, 12), new THREE.MeshStandardMaterial({ color: 0x444444 }));
-    caster.position.copy(ship.localPositionM).addScaledVector(up, 2); caster.castShadow = true; scene.add(caster);
     const light = (surface as any).light;
-    light.castShadow = true; light.intensity = 3.4;
+    caster.visible = false;
+    surface.update(ship, camera, sunlight);
+    const emptyPass = light.castShadow;
+    caster.visible = true;
+    surface.update(ship, camera, sunlight);
+    const occupiedPass = light.castShadow;
+    const scene = new THREE.Scene(); scene.add(surface.group);
+    caster.position.copy(ship.localPositionM).addScaledVector(up, 2); caster.castShadow = true; scene.add(caster);
+    light.intensity = 3.4;
     const capture = () => {
       hdr.begin(); renderer.render(scene, camera); hdr.finish();
       const pixels = new Uint8Array(128 * 128 * 4);
@@ -60,10 +65,12 @@ test("底图加载后的实际地表材质接收方向投影，光线变化移�
     }
     const glError = renderer.getContext().getError();
     surface.dispose(); map.dispose(); caster.geometry.dispose(); caster.material.dispose(); hdr.dispose(); renderer.dispose();
-    return { darkened, changed, glError };
+    return { darkened, changed, glError, emptyPass, occupiedPass };
   });
   expect(errors).toEqual([]);
   expect(result.glError).toBe(0);
+  expect(result.emptyPass).toBe(false);
+  expect(result.occupiedPass).toBe(true);
   expect(result.darkened, "Loaded photographic albedo must not overwrite the physical shadow").toBeGreaterThan(25);
   expect(result.changed).toBeGreaterThan(25);
 });

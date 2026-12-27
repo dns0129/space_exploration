@@ -31,12 +31,16 @@ try {
       for (const [device, width, height, deviceScaleFactor] of (quick ? [['desktop',1440,960,1]] : [['desktop',1440,960,1], ['mobile',412,915,2.625]])) {
         const origin = `http://127.0.0.1:${server.address().port}`;
         const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, baseURL: origin });
+        // Allow the same cold shader compilation budget on both builds.
+        // Measurements and thresholds start only after the fixed warm-up.
+        context.setDefaultTimeout(120000);
         const page = await context.newPage(), errors = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
         await page.goto(origin + '/#planet=earth');
         await page.locator('#canvas-host[data-ready="true"]').waitFor({ timeout: 45000 });
         for (const [target, altitude] of (quick ? [['earth',1100]] : [['earth',1100], ['mars',1100], ['jupiter',3000]])) {
+          console.log(`Preparing ${version} ${device}/${target}`);
           if (await page.locator('#canvas-host[data-mode="flight"]').count()) {
             // A baseline with a different config uses local saves; don't require a server POST.
             await page.locator("#mode-observe").click();
@@ -54,21 +58,37 @@ try {
           await page.reload();
           await page.locator('#canvas-host[data-ready="true"]').waitFor({ timeout: 45000 });
           await page.getByRole('button', { name: '自由航行', exact: true }).click();
-          await page.locator('#canvas-host[data-mode="flight"]').waitFor();
+          await page.locator('#canvas-host[data-mode="flight"]').waitFor().catch(async error => {
+            const status = await page.locator('#loading-text, #error-message').allTextContents();
+            console.error({ version, device, target, status, errors });
+            throw error;
+          });
           await page.locator('#loading-overlay').waitFor({ state: 'hidden' });
           await page.locator('#flight-quality').selectOption('high');
           await page.locator('#flight-resume').click();
           await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 12000)));
           const sample = await page.evaluate(async () => {
+            const canvas = document.querySelector('canvas');
+            const renderedAtStart = Number(canvas.dataset.worldRenderCount);
             const samples = []; let previous = performance.now(); const start = previous;
             while (performance.now() - start < 8000) {
               const now = await new Promise(resolve => requestAnimationFrame(resolve));
               samples.push(now - previous); previous = now;
             }
+            const duration = performance.now() - start;
+            const worldFrames = Number(canvas.dataset.worldRenderCount) - renderedAtStart;
             samples.sort((a,b) => a-b);
             const mean = samples.reduce((a,b) => a+b,0) / samples.length;
-            const canvas = document.querySelector('canvas');
+            const images = performance.getEntriesByType('resource')
+              .filter(entry => new URL(entry.name).pathname.includes('/textures/'));
             return { fps: Math.round(10000 / mean) / 10,
+              worldFrames, worldFps: Math.round(worldFrames * 10000 / duration) / 10,
+              // Resident scene maps and compressed resource payloads are different
+              // budgets. Neither is an estimate of total process or GPU memory.
+              sceneTextureMiB: Number(canvas.dataset.textureMemoryMiB),
+              sceneTextureBudgetMiB: Number(canvas.dataset.textureBudgetMiB),
+              textureRequests: images.length,
+              texturePayloadMiB: Math.round(10 * images.reduce((sum, entry) => sum + entry.encodedBodySize, 0) / 1048576) / 10,
               medianMs: Math.round(samples[Math.floor(samples.length * .5)] * 10) / 10,
               p95Ms: Math.round(samples[Math.floor(samples.length * .95)] * 10) / 10,
               frames: samples.length, renderScale: canvas.dataset.renderScale ?? 'fixed',

@@ -7,6 +7,28 @@ import { terrainHeightKm } from '../shared/surface.mjs';
 import { ShipDynamics, emptyInput } from '../src/ship-dynamics.ts';
 
 const scale = new SpatialScale(world.unitsKm);
+
+test('interstellar transit leaves a precise orbital anchor even for destinations without ground', () => {
+  for (const id of ['gargantua', 'saturn']) {
+    const ship = new ShipDynamics();
+    ship.jump('betelgeuse');
+    ship.target = id;
+    assert.equal(ship.startWarp(), null);
+    for (let i = 0; i < 1000 && ship.warping; i++) {
+      ship.step(1 / 30, emptyInput());
+      // The visible flight updates its frame during transit, before arrival.
+      void ship.environment;
+    }
+    assert(!ship.warping);
+    const restored = new ShipDynamics();
+    assert(restored.restore(ship.snapshot()));
+    assert(Math.abs(ship.environment.altitudeKm - restored.environment.altitudeKm) < 1e-5);
+    const before = ship.position.clone();
+    ship.velocity.setScalar(0);
+    ship.step(1 / 60, emptyInput());
+    assert(before.distanceTo(ship.position) * ship.scale.metresPerUnit < 0.01);
+  }
+});
 const close = (actual, expected, epsilon = 1e-8) => {
   assert.equal(actual.length, expected.length);
   for (let i = 0; i < actual.length; i++) assert(Math.abs(actual[i] - expected[i]) <= epsilon,

@@ -1,0 +1,313 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** Use narrow strips so the real image loader, R8 conversion and GPU upload
+ * paths run without allocating a full sky and several planets per test. */
+async function openScene(page: Page, quality: "standard" | "high" | "ultra" = "standard") {
+  await page.route("**/textures/**", async route => {
+    const url = route.request().url();
+    const width = url.includes("/textures/low/") ? 2048 : url.includes("-8k.") ? 8192 : 4096;
+    await route.fulfill({ contentType: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="2"><rect width="100%" height="2" fill="#68c"/></svg>` });
+  });
+  await page.goto("/site.html");
+  await page.evaluate(async quality => {
+    const { SolarScene } = await import("/src/planet-scene.ts");
+    const { writeGraphics, graphicsPreset } = await import("/src/graphics-settings.ts");
+    writeGraphics(graphicsPreset(quality));
+    const host = document.createElement("div");
+    host.style.cssText = "width:320px;height:200px";
+    document.body.replaceChildren(host);
+    const scene = new SolarScene(host, () => {}, (message: string) => { throw Error(message); });
+    const cache = scene.textures;
+    const disposed: string[] = [];
+    const load = cache.loader.loadAsync.bind(cache.loader);
+    cache.loader.loadAsync = async (url: string) => {
+      const texture = await load(url);
+      texture.addEventListener("dispose", () => disposed.push(url.split("/textures/")[1]));
+      return texture;
+    };
+    (window as any).textureTest = {
+      scene, cache, disposed,
+      graphics: (preset: string) => writeGraphics(graphicsPreset(preset)),
+      resident: () => Array.from(cache.resident.keys(), (map: any) => map.name).sort(),
+    };
+  }, quality);
+}
+
+async function holdResponse(page: Page, file: string) {
+  let unblock!: () => void;
+  const blocked = new Promise<void>(resolve => { unblock = resolve; });
+  await page.route(`**/textures/${file}`, async route => {
+    await blocked;
+    await route.fallback();
+  });
+  return unblock;
+}
+
+/** Exercise the real flight visibility, local and orbital samplers without
+ * compiling a complete ship, HUD or terrain pass for every transition. */
+async function openEarthFlight(page: Page) {
+  await openScene(page, "ultra");
+  await page.evaluate(async () => {
+    const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+    const { prepareTerrainFields } = await import("/shared/terrain-fields.mjs");
+    const state = (window as any).textureTest;
+    const scene = state.scene;
+    await prepareTerrainFields(["earth", "moon", "proxima-b"]);
+    await scene.loadEarthTextures(() => {});
+    scene.resizeObserver.disconnect();
+    scene.camera.position.set(0, 0, 0);
+    const ship = scene.dynamics = new ShipDynamics();
+    scene.flying = true;
+    scene.streamFlightMap = () => {}; // Only the Earth queue is under test.
+    state.visit = (body: string, local = false) => {
+      ship.jump(body);
+      scene.renderPolicy.mode = local ? "surface" : "space";
+      if (local) scene.snapshotSurfaceMaps(body);
+      scene.updateSpaceWorld(ship.environment, local);
+      if (!local) scene.updateEarthDetail(0, performance.now());
+    };
+    state.highCount = () => state.resident().filter((name: string) =>
+      name.startsWith("earth-") && name.includes("-8k.")).length;
+  });
+}
+
+test.afterEach(async ({ page }) => {
+  await page.evaluate(() => (window as any).textureTest?.scene.dispose());
+});
+
+test("换档后地球首次加载无需等待旧响应，旧批次及迟到图片全部释放", async ({ page }) => {
+  await openScene(page);
+  const unblock = await holdResponse(page, "low/earth-clouds-4k.jpg");
+  try {
+    await page.evaluate(() => {
+      const state = (window as any).textureTest;
+      state.initial = state.scene.loadEarthTextures(() => {});
+      state.shared = state.scene.loadEarthTextures(() => {});
+    });
+    await expect.poll(() => page.evaluate(() => (window as any).textureTest.resident().length)).toBe(3);
+    await page.evaluate(() => (window as any).textureTest.graphics("high"));
+    await expect.poll(() => page.evaluate(() => (window as any).textureTest.scene.earthMaps?.[0].image.width)).toBe(4096);
+    await expect(page.locator("canvas")).toHaveAttribute("data-texture-loading", "false");
+    const result = await page.evaluate(async () => {
+      const { initial, shared, scene, resident } = (window as any).textureTest;
+      const maps = await initial;
+      return { shared: maps === await shared && maps === scene.earthMaps,
+        widths: maps.map((texture: any) => texture.image.width), resident: resident() };
+    });
+    expect(result.shared).toBe(true);
+    expect(result.widths).toEqual([4096, 4096, 4096, 4096]);
+    expect(result.resident.filter((name: string) => name.includes("earth-"))).toHaveLength(4);
+    unblock();
+    await expect.poll(() => page.evaluate(() =>
+      (window as any).textureTest.disposed.includes("low/earth-clouds-4k.jpg"))).toBe(true);
+    expect(await page.evaluate(() => (window as any).textureTest.resident())).toEqual(result.resident);
+  } finally { unblock(); }
+});
+
+test("地球首批加载缺图时整组降至 2K，随后换档失败保留上次完整材质", async ({ page }) => {
+  await openScene(page, "high");
+  await page.route("**/textures/earth-clouds-4k.jpg", route => route.abort());
+  const widths = await page.evaluate(async () => {
+    const state = (window as any).textureTest;
+    const maps = await state.scene.loadEarthTextures(() => {});
+    state.graphics("standard");
+    return maps.map((texture: any) => texture.image.width);
+  });
+  expect(widths).toEqual([2048, 2048, 2048, 2048]);
+  const canvas = page.locator("canvas");
+  await expect(canvas).toHaveAttribute("data-texture-loading", "false");
+  await page.evaluate(() => {
+    const state = (window as any).textureTest;
+    state.old = state.scene.earthMaps;
+    state.graphics("high");
+  });
+  await expect(canvas).toHaveAttribute("data-texture-error", "true");
+  const result = await page.evaluate(() => {
+    const { scene, old, cache } = (window as any).textureTest;
+    return { same: scene.earthMaps === old, retained: old.every((map: any) => cache.resident.has(map)),
+      count: cache.resident.size };
+  });
+  expect(result).toEqual({ same: true, retained: true, count: 5 }); // Four Earth maps and one sky.
+});
+
+test("慢速行星贴图交接期间受保护，正常淘汰后优先重载，网络错误仍有退避", async ({ page }) => {
+  await openScene(page);
+  await page.route("**/textures/low/mann-4k.jpg", route => route.abort());
+  const result = await page.evaluate(async () => {
+    const { scene, cache } = (window as any).textureTest;
+    const file = "miller-8k.jpg";
+    const pending = scene.loadSurfaceMap("miller", scene.selectionVersion);
+    const entry = cache.surfaceMaps.get(file);
+    entry.used = performance.now() - 61_000;
+    // Simulate an exhausted budget during the upload without allocating
+    // hundreds of MiB. The old planet is still current until the handoff.
+    const bytes = cache.bytes.bind(cache);
+    cache.bytes = () => 512 * 1024 * 1024;
+    const texture = await pending;
+    const protectedOnArrival = !!texture && cache.surface(file) === texture;
+    const fresh = performance.now() - entry.used < 60_000;
+    cache.bytes = bytes;
+    scene.pendingSurfaceSelection = undefined;
+    cache.trimSurfaceMaps(0, new Set(), false, () => {});
+    const idle = !cache.surface(file) && !scene.touchSurfaceMap("miller").loading;
+    scene.currentModel = { body: { id: "miller" } };
+    await scene.touchSurfaceMap("miller").loading;
+    const restored = !!cache.surface(file);
+    scene.currentModel = { body: { id: "mann" } };
+    await scene.touchSurfaceMap("mann").loading;
+    const failed = scene.touchSurfaceMap("mann");
+    return { protectedOnArrival, fresh, idle, restored, backoff: !failed.loading && !failed.texture };
+  });
+  expect(result).toEqual({ protectedOnArrival: true, fresh: true, idle: true, restored: true, backoff: true });
+});
+
+test("米勒星旧低清图尚未返回时可完成高清选择", async ({ page }) => {
+  await openScene(page);
+  const unblock = await holdResponse(page, "low/miller-4k.jpg");
+  try {
+    const started = page.waitForRequest("**/textures/low/miller-4k.jpg");
+    await page.evaluate(() => {
+      const state = (window as any).textureTest;
+      state.pending = state.scene.loadSurfaceMap("miller", state.scene.selectionVersion);
+    });
+    await started;
+    await page.evaluate(() => (window as any).textureTest.graphics("high"));
+    await expect.poll(() => page.evaluate(() =>
+      (window as any).textureTest.cache.surface("miller-8k.jpg")?.image.width)).toBe(4096);
+    expect(await page.evaluate(async () => (await (window as any).textureTest.pending)?.name)).toBe("miller-4k.jpg");
+    unblock();
+    await expect.poll(() => page.evaluate(() =>
+      (window as any).textureTest.disposed.includes("low/miller-4k.jpg"))).toBe(true);
+    expect(await page.evaluate(() => (window as any).textureTest.resident().filter(
+      (name: string) => name.includes("miller")))).toEqual(["miller-4k.jpg"]);
+  } finally { unblock(); }
+});
+
+test("8K 地球第四张图阻塞时，降档释放前三张，再升档仅提交新批次", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
+  await openScene(page, "ultra");
+  const unblock = await holdResponse(page, "earth-clouds-8k.jpg");
+  const count = () => page.evaluate(() => (window as any).textureTest.resident().filter(
+    (file: string) => file.startsWith("earth-") && file.includes("-8k.")).length);
+  try {
+    const blocked = page.waitForRequest("**/textures/earth-clouds-8k.jpg");
+    await page.evaluate(async () => {
+      const { scene } = (window as any).textureTest;
+      const maps = await scene.loadEarthTextures(() => {});
+      scene.currentModel = scene.createEarthModel(maps);
+      scene.models.set("earth", scene.currentModel);
+      scene.updateEarthDetail(0, performance.now());
+    });
+    await blocked;
+    expect(await count()).toBe(3);
+    await page.evaluate(() => (window as any).textureTest.graphics("standard"));
+    const canvas = page.locator("canvas");
+    await expect(canvas).toHaveAttribute("data-earth-maps", "2k");
+    expect(await count()).toBe(0);
+    await page.evaluate(() => (window as any).textureTest.graphics("ultra"));
+    await expect(canvas).toHaveAttribute("data-earth-maps", "4k");
+    await page.evaluate(() => (window as any).textureTest.scene.updateEarthDetail(0, performance.now()));
+    await expect.poll(count).toBe(3);
+    unblock();
+    await expect(canvas).toHaveAttribute("data-earth-maps", "8k");
+    expect(await count()).toBe(4);
+    expect(await page.evaluate(() => {
+      const { scene, cache } = (window as any).textureTest;
+      return scene.earthHighMaps.every((texture: any) => cache.resident.has(texture));
+    })).toBe(true);
+  } finally { unblock(); }
+});
+
+test("月球远景不预载 8K，地球着陆保留高清，跨星系和异星地表释放并可恢复", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
+  await openEarthFlight(page);
+  const canvas = page.locator("canvas");
+  const distant = await page.evaluate(() => {
+    const { visit, scene } = (window as any).textureTest;
+    visit("moon");
+    const earth = scene.flightModelById.get("earth");
+    return { visible: earth?.group.visible, started: !!scene.earthUpgrade };
+  });
+  expect(distant).toEqual({ visible: true, started: false });
+  await page.evaluate(() => (window as any).textureTest.visit("earth"));
+  await expect(canvas).toHaveAttribute("data-earth-maps", "8k");
+  const result = await page.evaluate(() => {
+    const { visit, highCount, scene } = (window as any).textureTest;
+    visit("earth", true);
+    const ground = scene.surfaceScene.terrainUniforms;
+    const retained = highCount() === 4 && ground.groundHorizonMap.value === scene.earthHighMaps?.[0];
+    visit("proxima-b");
+    const orbital = scene.flightModelById.get("earth").surface.material.uniforms;
+    return { retained, count: highCount(), base: orbital.dayMap.value === scene.earthMaps[0],
+      detached: !ground.groundHorizonMap.value && !ground.groundHorizonCloudMap.value };
+  });
+  expect(result).toEqual({ retained: true, count: 0, base: true, detached: true });
+  await expect(canvas).toHaveAttribute("data-earth-maps", "4k");
+  await page.evaluate(() => (window as any).textureTest.visit("earth"));
+  await expect(canvas).toHaveAttribute("data-earth-maps", "8k");
+  await page.evaluate(() => (window as any).textureTest.visit("moon", true));
+  expect(await page.evaluate(() => (window as any).textureTest.highCount())).toBe(0);
+});
+
+test("异星着陆时释放未完成的 8K 队列，取消不会卡在地表等待队列", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
+  await openEarthFlight(page);
+  const unblock = await holdResponse(page, "earth-clouds-8k.jpg");
+  try {
+    const blocked = page.waitForRequest("**/textures/earth-clouds-8k.jpg");
+    await page.evaluate(() => (window as any).textureTest.visit("earth"));
+    await blocked;
+    expect(await page.evaluate(() => (window as any).textureTest.highCount())).toBe(3);
+    const cancelled = await page.evaluate(async () => {
+      const { visit, scene } = (window as any).textureTest;
+      const previous = scene.earthUpgrade;
+      visit("moon", true);
+      const controller = new AbortController();
+      const waiting = scene.waitForSpaceWork("earth-night-8k.jpg", controller.signal);
+      const parked = scene.spaceWorkWaiters.size;
+      controller.abort();
+      const aborted = await waiting.then(() => false, (error: Error) => error.name === "AbortError");
+      return { cancelled: previous.signal.aborted, parked, aborted, remaining: scene.spaceWorkWaiters.size };
+    });
+    expect(cancelled).toEqual({ cancelled: true, parked: 1, aborted: true, remaining: 0 });
+    await expect.poll(() => page.evaluate(() => (window as any).textureTest.highCount())).toBe(0);
+    await expect(page.locator("canvas")).toHaveAttribute("data-earth-upgrade", "idle");
+  } finally { unblock(); }
+});
+
+test("暂停航行期间 8K 失败退避到期仅唤醒一次，重新完成后恢复静止", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
+  await openEarthFlight(page);
+  await page.route("**/textures/earth-day-8k.jpg", route => route.abort(), { times: 1 });
+  await page.evaluate(() => (window as any).textureTest.visit("earth"));
+  const canvas = page.locator("canvas");
+  await expect(canvas).toHaveAttribute("data-earth-upgrade", "failed");
+  const frames = await page.evaluate(() => {
+    const state = (window as any).textureTest;
+    const scene = state.scene;
+    scene.flightPaused = true;
+    scene.stillSeconds = 1;
+    scene.flightMetrics = 1;
+    scene.recordFlightRender();
+    let steps = 0;
+    scene.animateFlight = () => { steps++; return scene.dynamics.environment; };
+    scene.renderFlightWorld = () => {};
+    state.frame = (time: number) => {
+      scene.frameLimiter.reset();
+      scene.animate(time);
+      cancelAnimationFrame(scene.frame);
+      scene.frame = 0;
+      return steps;
+    };
+    const due = scene.earthUpgradeAt;
+    return [state.frame(due - 1), state.frame(due), state.frame(due + 10)];
+  });
+  expect(frames).toEqual([0, 1, 1]);
+  await expect(canvas).toHaveAttribute("data-earth-upgrade", "ready");
+  expect(await page.evaluate(() => {
+    const { frame, scene } = (window as any).textureTest;
+    scene.recordFlightRender();
+    return frame(performance.now() + 31_000);
+  })).toBe(1);
+});

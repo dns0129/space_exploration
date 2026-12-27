@@ -5,7 +5,7 @@ import { surfaceProfile } from "../shared/surface.mjs";
 import { FloatingOriginFrame, SpatialScale, surfaceRadiusM } from "../shared/spatial-frame.mjs";
 import type { BodyId } from "./solar-system";
 import type { FlightInput, ShipDynamics } from "./ship-dynamics";
-import { WalkingPhysics, CAMERA_COLLISION_RADIUS_M } from "./walking-physics.ts";
+import { WalkingPhysics, CAMERA_COLLISION_RADIUS_M, WALKING_PATCH_SPACING_M } from "./walking-physics.ts";
 import type { WalkingTerrainPatch } from "./walking-physics.ts";
 export { initializeWalkingPhysics } from "./walking-physics.ts";
 
@@ -34,6 +34,7 @@ export class WalkingDynamics {
   pitch = 0;
   grounded = false;
   private readonly anchorRadialM = new THREE.Vector3();
+  private readonly boardingOffsetM = new THREE.Vector3();
   private readonly radialM = new THREE.Vector3();
   private jumpHeld = false;
   private physics?: WalkingPhysics;
@@ -43,7 +44,7 @@ export class WalkingDynamics {
 
   get gravity() { return this.bodyId ? surfaceProfile(this.bodyId).gravity : 0; }
   get speedMps() { return this.velocity.length(); }
-  get distanceToShipM() { return this.offsetM.length(); }
+  get distanceToShipM() { return this.offsetM.distanceTo(this.boardingOffsetM); }
   get outward() { return this.radialM.clone().normalize(); }
   get bodyRadialM() { return this.radialM.clone(); }
   get anchorBodyRadialM() { return this.anchorRadialM.clone(); }
@@ -75,10 +76,7 @@ export class WalkingDynamics {
     this.radialM.copy(this.anchorRadialM);
     this.orientation.copy(ship.orientation);
     this.alignToSurface();
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.orientation);
-    this.radialM.addScaledVector(right, 10);
-    const normal = this.outward;
-    this.radialM.copy(normal).multiplyScalar(this.groundRadiusM(normal));
+    this.chooseExitPoint();
     this.velocity.set(0, 0, 0);
     this.pitch = 0;
     this.grounded = true;
@@ -188,6 +186,48 @@ export class WalkingDynamics {
     return surfaceRadiusM(this.config, body, normal.toArray());
   }
 
+  /** Pick a nearby foothold before building the one collision patch. The
+   * usual starboard exit is 10 m across, but on a small moon it can also be
+   * a dozen metres below the gear. Rapier still settles the actual capsule. */
+  private chooseExitPoint() {
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.orientation);
+    const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.orientation);
+    const point = new THREE.Vector3();
+    const heightAt = (x: number, z: number) => {
+      point.copy(this.anchorRadialM).addScaledVector(right, x).addScaledVector(back, z).normalize();
+      return this.groundRadiusM(point);
+    };
+    const base = heightAt(0, 0);
+    const cell = WALKING_PATCH_SPACING_M, half = cell / 2;
+    let best = Infinity, supported = false;
+    const probe = (x: number, z: number) => {
+      // Sample a footprint the width of a collision cell. Leave a half-metre
+      // of range and five degrees of slope for settling on the triangle mesh.
+      const dx = heightAt(x + half, z) - heightAt(x - half, z);
+      const dz = heightAt(x, z + half) - heightAt(x, z - half);
+      const slope = Math.hypot(dx, dz) / cell;
+      const radius = heightAt(x, z);
+      const rise = Math.abs(radius - base);
+      const excess = Math.max(0, Math.hypot(x, z, rise) - (BOARD_DISTANCE_M - 0.5));
+      const safe = excess === 0 && slope <= 1;
+      const cost = 4 * excess + slope + rise / BOARD_DISTANCE_M;
+      if ((safe && !supported) || (safe === supported && cost < best)) {
+        supported = safe;
+        best = cost;
+        this.radialM.copy(point).multiplyScalar(radius);
+      }
+      return safe;
+    };
+    if (probe(9.6, -2.8)) return;
+    for (const radius of [10, 8, 6]) for (let i = 0; i < 32; i++) {
+      const angle = i * Math.PI / 16;
+      const x = radius * Math.cos(angle), z = radius * Math.sin(angle);
+      // Clear the central hull and both aft pads of the 24 m parked model.
+      if (Math.abs(x) < 3.8 || (Math.abs(Math.abs(x) - 7.5) < 1.8 && Math.abs(z - 2.6) < 2.4)) continue;
+      probe(x, z);
+    }
+  }
+
   private alignToSurface() {
     const normal = this.outward;
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.orientation).projectOnPlane(normal);
@@ -206,6 +246,11 @@ export class WalkingDynamics {
   }
 
   private createPhysics(ship: ShipDynamics) {
+    // Return to the landing gear's footprint. The saved offset still uses
+    // the ship's centre, six metres above the ground even on flat terrain.
+    this.boardingOffsetM.copy(this.anchorRadialM).normalize();
+    const radius = this.groundRadiusM(this.boardingOffsetM);
+    this.boardingOffsetM.multiplyScalar(radius).sub(this.anchorRadialM);
     this.localOriginOffsetM.set(0, 0, 0);
     this.localFrame = new FloatingOriginFrame(new SpatialScale(this.config.unitsKm), {
       originUniverse: this.anchor.toArray(), bodyId: this.bodyId!, systemId: ship.systemId,
@@ -283,6 +328,7 @@ export class WalkingDynamics {
     this.pitch = 0;
     this.velocity.set(0, 0, 0);
     this.offsetM.set(0, 0, 0);
+    this.boardingOffsetM.set(0, 0, 0);
     this.anchor.set(0, 0, 0);
     this.anchorRadialM.set(0, 0, 0);
     this.radialM.set(0, 0, 0);

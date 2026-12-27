@@ -17,7 +17,10 @@ function average(image: PNG) {
 }
 
 test("高空朝外保留暗空，地平线散射随下降变浓，边界连续且夜面与无大气卫星保持暗空", async ({ page }, info) => {
-  test.setTimeout(240000);
+  // Nine separate save restores, each including an Earth observation, flight
+  // launch, and full-resolution screenshots. Allow the same budget per restore
+  // as the single atmospheric dive below on software WebGL.
+  test.setTimeout(9 * 90_000);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });

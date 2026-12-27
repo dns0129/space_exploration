@@ -2,7 +2,8 @@ import { test, expect } from "@playwright/test";
 import { PNG } from "pngjs";
 
 test("半人马座三恒星与行星可以观测，使用真实银河且可返回太阳系", async ({ page }, info) => {
-  test.setTimeout(180000);
+  // All six destinations capture and inspect their own full-size canvas.
+  test.setTimeout(6 * 60_000);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {

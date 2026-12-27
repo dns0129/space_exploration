@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 
 const root = new URL("https://dns0129.github.io/space_exploration/");
 const expected = process.env.GITHUB_SHA;
@@ -79,6 +79,18 @@ try {
       revisionEmbedded ||= asset.includes(expected);
     }
     assert(revisionEmbedded, `Public ${name} JavaScript must embed the exact build revision`);
+  }
+  // A valid JS entry alone cannot detect a missing or stale public texture.
+  evidence.tidalImages = [];
+  for (const id of ["miller", "mann", "edmunds"]) {
+    for (const path of [`site/${id}.jpg`, `textures/${id}-8k.jpg`, `textures/${id}-4k.jpg`, `textures/low/${id}-4k.jpg`]) {
+      const local = await stat(new URL(`../public/${path}`, import.meta.url));
+      const image = await request(path, { method: "HEAD", headers: { "Accept-Encoding": "identity" } });
+      assert.equal(image.status, 200, `Public image ${path} must be available`);
+      assert.match(image.headers.get("content-type") ?? "", /^image\/jpeg\b/i, path);
+      assert.equal(Number(image.headers.get("content-length")), local.size, `Public image ${path} has the wrong size`);
+      evidence.tidalImages.push({ path, size: local.size });
+    }
   }
   await verifyDownload(evidence.version.download);
   await verifyDownload(evidence.version.directoryDownload, "voyager-directory.zip");

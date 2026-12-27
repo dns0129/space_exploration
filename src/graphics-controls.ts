@@ -4,8 +4,9 @@ import './graphics-controls.css';
 
 export class GraphicsControls {
   private readonly dialog = document.createElement('dialog');
+  private readonly statusObserver = new MutationObserver(() => this.showCapabilities());
   private settings = readGraphics();
-  constructor() {
+  constructor(retryTextures?: () => void) {
     this.dialog.id = 'graphics-dialog';
     this.dialog.setAttribute('aria-labelledby', 'graphics-title');
     const select = (key: string, title: string, options: [string,string][]) =>
@@ -26,8 +27,12 @@ export class GraphicsControls {
       ${select('atmosphere','大气质量',level)}
       ${select('clouds','云层质量',level)}
       <label class="graphics-field graphics-check"><span>辉光效果</span><input id="graphics-bloom" data-graphics="bloom" type="checkbox"><small>恒星、推进器与灯光的柔和高光。</small></label>
-      </div><p id="graphics-capabilities" class="graphics-capabilities" role="status"></p><div class="graphics-actions"><button type="button" id="graphics-reset">恢复推荐设置</button><form method="dialog"><button>完成</button></form></div>`;
+      </div><p id="graphics-capabilities" class="graphics-capabilities" role="status"></p>
+      <button type="button" id="graphics-retry" hidden>重试加载贴图</button>
+      <div class="graphics-actions"><button type="button" id="graphics-reset">恢复推荐设置</button><form method="dialog"><button>完成</button></form></div>`;
     document.querySelector('.observatory')!.append(this.dialog);
+    this.dialog.addEventListener('close', () => this.statusObserver.disconnect());
+    this.dialog.querySelector('#graphics-retry')!.addEventListener('click', () => retryTextures?.());
     document.querySelectorAll('[data-open-graphics]').forEach(button => button.addEventListener('click', () => this.open()));
     this.dialog.addEventListener('input', event => {
       const input = event.target as HTMLInputElement | HTMLSelectElement, key = input.dataset.graphics;
@@ -54,6 +59,11 @@ export class GraphicsControls {
   private open() {
     if (!!document.querySelector('.observatory.photo-mode')) return;
     this.settings = readGraphics(); this.sync(); this.dialog.showModal();
+    const canvas = document.querySelector('#canvas-host canvas');
+    if (canvas) this.statusObserver.observe(canvas, { attributeFilter: [
+      'data-edge-filter', 'data-earth-fallback', 'data-earth-upgrade', 'data-earth-maps',
+      'data-texture-loading', 'data-texture-error',
+    ] });
     window.dispatchEvent(new Event('voyager-graphics-open'));
   }
   private sync() {
@@ -64,12 +74,32 @@ export class GraphicsControls {
     }
     this.dialog.querySelector('#graphics-scale-value')!.textContent = `${Math.round(this.settings.renderScale * 100)}%`;
     for (const control of document.querySelectorAll<HTMLSelectElement>('#quality,#flight-quality')) control.value = this.settings.baseQuality;
+    this.showCapabilities();
+  }
+  private showCapabilities() {
     const canvas = document.querySelector<HTMLCanvasElement>('#canvas-host canvas');
     const notes = [];
-    if (canvas?.dataset.softwareRenderer === 'true') notes.push('当前为软件渲染，MSAA 不可用。');
+    const data = canvas?.dataset;
+    const busy = data?.textureLoading === 'true' || data?.earthUpgrade === 'loading';
+    const failed = data?.textureError === 'true';
+    const fallback = data?.earthFallback === 'true' && data.earthMaps !== '8k';
+    const upgradeFailed = data?.earthUpgrade === 'failed';
+    if (data?.textureLoading === 'true') notes.push('正在切换贴图。');
+    else if (data?.earthUpgrade === 'loading') notes.push('正在载入地球 8K 贴图。');
+    else if (failed) notes.push('部分贴图加载失败，已保留可用画面。');
+    else if (fallback) notes.push('地球高清贴图未能完整加载，当前使用 2K 备用贴图。');
+    else if (upgradeFailed) notes.push('地球 8K 贴图加载失败，已保留当前底图。');
+    this.dialog.querySelector<HTMLButtonElement>('#graphics-retry')!.hidden =
+      busy || !(failed || fallback || upgradeFailed);
+    if (canvas?.dataset.softwareRenderer === 'true')
+      notes.push('当前为软件渲染，MSAA 不可用。超清画质下使用边缘平滑，自动降至最低效果档时暂停。');
+    else if (canvas?.dataset.edgeFilter === 'true')
+      notes.push('当前抗锯齿档位不可用，已启用边缘平滑。');
     if (window.matchMedia('(pointer: coarse)').matches || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4)
       notes.push('当前设备纹理上限为 4K，不加载地球 16K 分块。');
-    notes.push('设置按显卡支持的上限执行；纹理切换可能需要短暂加载。');
-    this.dialog.querySelector('#graphics-capabilities')!.textContent = notes.join(' ');
+    if (!busy && !failed && !fallback && !upgradeFailed) notes.push('设置按显卡支持的上限执行，纹理切换可能需要短暂加载。');
+    const status = this.dialog.querySelector('#graphics-capabilities')!;
+    const message = notes.join(' ');
+    if (status.textContent !== message) status.textContent = message;
   }
 }

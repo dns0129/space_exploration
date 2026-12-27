@@ -156,3 +156,41 @@ test('首屏只读取当前地形，普通航行不加载 Rapier，画质设置�
   await expect(canvas).toHaveAttribute('data-earth-maps', '4k');
   expect(errors).toEqual([]);
 });
+
+test('自动画质降档期间拍照仍按所选渲染比例输出完整 PNG', async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/site.html");
+  const result = await page.evaluate(async () => {
+    const { SolarScene } = await import("/src/planet-scene.ts");
+    const { writeGraphics, graphicsPreset } = await import("/src/graphics-settings.ts");
+    writeGraphics({ ...graphicsPreset("standard"), adaptive: true, renderScale: 0.8 });
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:0;width:400px;height:300px";
+    document.body.replaceChildren(host);
+    const scene = new SolarScene(host, () => {}, (e: string) => { throw Error(e); });
+    try {
+      await scene.selectBody("moon", () => {});
+      scene.setPhotoMode(true);
+      const canvas = host.querySelector("canvas")!;
+      const selected = [canvas.width, canvas.height];
+      // Feed sustained slow samples while the scene keeps rotating. Only
+      // the render cost is simulated. The PNG uses the actual WebGL output.
+      for (let i = 0; i < 60; i++) scene.renderBudget.sample(0.18);
+      scene.applyRenderBudget();
+      const moving = [canvas.width, canvas.height];
+      const photo = await scene.capturePhoto();
+      const bitmap = await createImageBitmap(photo);
+      const saved = [bitmap.width, bitmap.height];
+      bitmap.close();
+      return { selected, moving, saved, type: photo.type };
+    } finally {
+      scene.dispose();
+    }
+  });
+  expect(errors).toEqual([]);
+  expect(result.type).toBe("image/png");
+  expect(result.moving[0]).toBeLessThan(result.selected[0]);
+  expect(result.moving[1]).toBeLessThan(result.selected[1]);
+  expect(result.saved).toEqual(result.selected);
+});

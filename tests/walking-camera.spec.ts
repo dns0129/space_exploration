@@ -118,10 +118,16 @@ test("徒步镜头使用真实三角地形处理山脊遮挡，并在重定位�
         const afterRestore = meshChecks();
         const restorePositionError = camera.position.clone().sub(eye()).distanceTo(relative);
         const restoreRotationError = camera.quaternion.angleTo(originalRotation);
+        camera.aspect = 320 / 724;
+        camera.updateProjectionMatrix();
+        update(true);
+        const portrait = meshChecks();
+        const boots = walker.localPositionM.clone().project(camera);
+        const footHeight = (1 - boots.y) / 2;
         update(true, "first");
         const firstPersonError = camera.position.distanceTo(eye());
         results.push({ id: fixture.id, blocked: fixture.blocked, radius: CAMERA_COLLISION_RADIUS_M,
-          initial, afterRebase, afterRestore, rebased, rebasePositionError, rebaseRotationError,
+          initial, afterRebase, afterRestore, portrait, footHeight, rebased, rebasePositionError, rebaseRotationError,
           restorePositionError, restoreRotationError, stateUnchanged, portable, firstPersonError,
           restoredStateUnchanged: JSON.stringify(walker.snapshot()) === restoredState });
       } finally {
@@ -144,8 +150,10 @@ test("徒步镜头使用真实三角地形处理山脊遮挡，并在重定位�
     } else {
       expect(check.initial.desiredHit).toBeNull();
       expect(check.initial.boomLength).toBeCloseTo(check.initial.desiredLength, 6);
+      expect(check.footHeight).toBeGreaterThan(0.7);
+      expect(check.footHeight).toBeLessThan(0.78);
     }
-    for (const frame of [check.initial, check.afterRebase, check.afterRestore]) {
+    for (const frame of [check.initial, check.afterRebase, check.afterRestore, check.portrait]) {
       expect(frame.actualHit, `${check.id}: terrain must not hide the person along the corrected boom`).toBeNull();
       expect(frame.cameraClearance).toBeGreaterThan(check.radius - 0.002);
       expect(frame.nearPlaneClearance).toBeGreaterThan(0.1);

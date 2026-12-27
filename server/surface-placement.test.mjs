@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { ShipDynamics, emptyInput } from "../src/ship-dynamics.ts";
-import { WalkingDynamics, initializeWalkingPhysics } from "../src/walking-dynamics.ts";
+import { BOARD_DISTANCE_M, WalkingDynamics, initializeWalkingPhysics } from "../src/walking-dynamics.ts";
 import { world, validateFlightState, WALKING_GROUNDED_CLEARANCE_M } from "../shared/flight-state.mjs";
 import { surfaceProfile, terrainMapNormal, terrainHeightKm, LANDING_CLEARANCE_KM } from "../shared/surface.mjs";
 
@@ -10,7 +10,7 @@ await initializeWalkingPhysics();
 
 test("direct placement on every solid body uses the chosen terrain and creates restorable ship and walking saves", () => {
   const bodies = world.bodies.filter(body => surfaceProfile(body.id).solid);
-  assert.equal(bodies.length, 40);
+  assert.equal(bodies.length, 43);
   for (const body of bodies) {
     for (const uv of [[0.17, 0.61], [0.995, 0.32], [0.4, 1]]) {
       const normal = new THREE.Vector3().fromArray(terrainMapNormal(body.id, uv));
@@ -43,6 +43,8 @@ test("direct placement on every solid body uses the chosen terrain and creates r
       assert.equal(walker.disembark(ship), null, body.id);
       assert(walker.active, `${body.id} starts exploration`);
       assert.equal(walker.bodyId, body.id);
+      assert(walker.distanceToShipM <= BOARD_DISTANCE_M,
+        `${body.id} ${uv} exit must remain within reach of the landing gear`);
       assert(walker.groundClearanceM >= -0.015, `${body.id} capsule feet do not penetrate terrain`);
       if (walker.grounded) assert(walker.groundClearanceM <= WALKING_GROUNDED_CLEARANCE_M,
         `${body.id} walkable slopes support the capsule within its contact margin`);
@@ -60,6 +62,7 @@ test("direct placement on every solid body uses the chosen terrain and creates r
       assert.equal(restoredWalker.bodyId, body.id);
       assert(restoredWalker.groundClearanceM >= -0.015);
       assert(restoredWalker.offsetM.distanceTo(walker.offsetM) < 1e-7);
+      assert.equal(restoredWalker.board(restoredShip), null, `${body.id} ${uv} can board after a reload`);
       walker.reset();
       restoredWalker.reset();
       assert.equal(restoredShip.takeOff(), null, body.id);
