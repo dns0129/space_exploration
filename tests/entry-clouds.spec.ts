@@ -21,6 +21,7 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
       const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<THREE.Material["onBeforeCompile"]>[0];
       mesh.material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
       expect(sky.uniforms.altitude.value).toBeCloseTo(altitude, 5);
+      expect(sky.uniforms.cloudKind.value).toBe({ miller: 1, mann: 2, edmunds: 3, earth: 0 }[id]);
       if (id === "earth") {
         expect(sky.uniforms.terrainClouds.value).toBe(0);
         expect(shader.fragmentShader).not.toContain("scatterViewClouds");
@@ -31,7 +32,7 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
       expect(shader.uniforms.groundCloudMapBlend.value).toBe(0);
       expect(shader.fragmentShader).toContain("scatterViewClouds(rayToSurface, stopKm)");
       for (const key of ["up", "altitude", "radius", "cloudVolume", "cloudScale", "cloudCoverage",
-        "cloudColor", "time", "sun", "atmosphericField", "stellarVisibility", "boundaryAir"])
+        "cloudKind", "cloudColor", "time", "sun", "atmosphericField", "stellarVisibility", "boundaryAir"])
         expect(shader.uniforms[key]).toBe(sky.uniforms[key]);
       for (const preset of ["standard", "high", "ultra"] as const) {
         const quality = lightingQuality(preset);
@@ -44,6 +45,7 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
       expect(shader.uniforms.fieldReflections.value).toBe(0);
       scene.updateSky(ship, camera, sun, ship.environment, false);
       expect(sky.uniforms.terrainClouds.value).toBe(0);
+      expect(sky.uniforms.cloudKind.value).toBe({ miller: 1, mann: 2, edmunds: 3 }[id]);
     }
   } finally {
     scene.dispose();
@@ -66,7 +68,7 @@ test("俯视可见云层，云层前方的山壁遮住积云和卷云", async ({
     const uniforms = {
       up: { value: up }, sun: { value: up }, radius: { value: 6580 }, altitude: { value: 17 },
       cloudCoverage: { value: 1 }, cloudScale: { value: 1 }, cloudVolume: { value: 1 },
-      time: { value: 0 }, showSolarDisk: { value: 0 }, atmosphericField: { value: volume },
+      time: { value: 0 }, showSolarDisk: { value: 0 }, cloudKind: { value: 1 }, atmosphericField: { value: volume },
       cloudColor: { value: new THREE.Color(0xffffff) }, lightTint: { value: new THREE.Color(0xffffff) },
       stellarEnergy: { value: 1 }, stellarVisibility: { value: 1 }, groundCloudSteps: { value: 4 },
       surfaceRange: { value: 0 }, testRay: { value: new THREE.Vector3() },

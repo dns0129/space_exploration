@@ -2,7 +2,7 @@
 export const entryClouds = /* glsl */ `
   uniform vec3 up, sun, cloudColor;
   uniform vec4 boundaryAir;
-  uniform float altitude, radius, cloudVolume, cloudScale, cloudCoverage, time, showSolarDisk;
+  uniform float altitude, radius, cloudVolume, cloudScale, cloudCoverage, cloudKind, time, showSolarDisk;
   // A shallow layer of suspended water, ice or dust. The height and path are
   // in kilometres. Cap a grazing ray's path at the curved horizon and stop
   // at any nearer solid surface, with no extra noise lookups or ray steps.
@@ -44,6 +44,12 @@ export const entryClouds = /* glsl */ `
     return vec4(mix(low, high, f.z), vec3(dx, dy, high - low) * derivative);
   }
   float entryNoise(vec3 p) { return entryNoiseGradient(p).x; }
+  // Compress along a prevailing wind in the planetary frame. A rotating
+  // camera and a rebased walking origin must not move the cloud field.
+  vec3 windShear(vec3 p, float amount) {
+    vec3 jet = cloudKind > 2.5 ? vec3(0.96,0.0,0.28) : vec3(-0.6,0.0,0.8);
+    return p - jet * (dot(p,jet) * amount);
+  }
   vec4 scatterEntryClouds(vec3 up, float altitude, vec3 ray, float radius,
       vec3 sunDirection, float time, float cloudScale, float coverage, vec3 cloudTint, float stopKm) {
     // Two separated decks share one march. Low cumulus is visible
@@ -79,6 +85,10 @@ export const entryClouds = /* glsl */ `
     float transmission = 1.0;
     vec3 light = vec3(0.0);
     float forward = pow(max(dot(ray, sunDirection), 0.0), 14.0);
+    bool polar = cloudKind > 1.5 && cloudKind < 2.5;
+    bool arid = cloudKind > 2.5;
+    float shear = polar ? 0.46 : arid ? 0.46 : 0.0;
+    vec3 lightStep = windShear(sunDirection, shear) * 0.32;
     for (int i = 0; i < CLOUD_STEPS; i++) {
       // At most 2.5% of the remaining light can contribute beyond a dense bank.
       if (transmission < 0.025) break;
@@ -86,22 +96,29 @@ export const entryClouds = /* glsl */ `
       vec3 point = up * radial + ray * t;
       float h = (groundC + 2.0 * b * t + t * t) / (length(point) + radius) / cloudScale;
       if (h > 1.6 && h < 16.0) {
+        if (h > 7.2 && h < 7.8) continue;
         vec3 p = point * (0.065 / cloudScale) + vec3(time * 0.0007, 0.0, time * 0.0003);
         // Nearby cumulus needs gaps across the pilot's field of view. Entry
         // banks use broader weather, but reusing that domain below 6 km made
         // every ray encounter the same dense bank and erased the blue sky.
         if (h < 7.8) p *= 1.6;
-        float weather = showSolarDisk < 0.5 ? weatherNoise(p) : entryNoise(p);
-        vec4 billowSample = entryNoiseGradient(p * 3.9 + vec3(17.2, 4.1, 11.8));
+        if (polar || arid) {
+          p = windShear(p, shear);
+          p += vec3(0.14, -0.04, 0.18) * h;
+        }
+        float weather = cloudKind > 0.5 ? weatherNoise(p) : entryNoise(p);
+        vec3 tuft = p * 3.9 + vec3(17.2, 4.1, 11.8);
+        vec4 billowSample = cloudKind > 0.5
+          ? vec4(weatherNoise(tuft),0.0,0.0,0.0) : entryNoiseGradient(tuft);
         float billow = billowSample.x;
         // The volume contains no longitude cut or fixed direction of stripes.
         // Wind and erosion run in the same continuous frame on approach.
         float wisp = weatherNoise(p * 10.8 + billow * 2.5);
-        if (showSolarDisk < 0.5) {
+        if (cloudKind > 0.5) {
           float curl = weatherNoise(p.zxy * 2.3 + vec3(1.54, 0.38, 8.1));
-          float detail = weatherNoise(p * 24.0 + wisp);
-          billow += (wisp - 0.5) * 0.48 + (detail - 0.5) * 0.2;
-          weather += (curl - 0.5) * 0.26;
+          float detail = weatherNoise(p * 38.0 + wisp * 1.8);
+          billow += (wisp - 0.5) * 0.58 + (detail - 0.5) * 0.42;
+          weather += (curl - 0.5) * 0.28;
         }
         float localTop = 10.5 + weather * 4.0 + billow;
         float shape = smoothstep(7.8, 8.9, h)
@@ -111,7 +128,14 @@ export const entryClouds = /* glsl */ `
           * (1.0 - smoothstep(lowTop - 0.9, lowTop, h));
         float density = smoothstep(0.55, 0.78, weather * 0.60 + billow * 0.31 + wisp * 0.09 + coverage) * shape;
         density += smoothstep(0.59, 0.82, weather * 0.65 + billow * 0.35 + coverage) * lowShape * 0.68;
+        // Moist cumulus rolls over the water. In cold, dry air the lower
+        // deck thins, leaving the faster upper winds visible through it.
         float extinction = h < 7.8 ? 0.28 : 0.42;
+        if (cloudKind > 0.5) {
+          extinction = h < 7.8 ? (polar ? 0.12 : arid ? 0.18 : 0.53)
+                               : (polar ? 0.28 : arid ? 0.32 : 0.38);
+          if (density < 0.0001) continue;
+        }
         float alpha = 1.0 - exp(-density * stepLength * (extinction / cloudScale));
         vec3 radialUp = normalize(point);
         float solarElevation = dot(radialUp, sunDirection);
@@ -119,13 +143,24 @@ export const entryClouds = /* glsl */ `
         float sunHeight = (solarElevation + 0.02) * 8.0;
         float sunset = exp(-sunHeight * sunHeight);
         float topLight = h < 7.8 ? smoothstep(1.6, lowTop, h) : smoothstep(7.8, localTop, h);
-        // Rounded density gradients face the star differently on each billow.
-        // This optical normal is artistic; no extra shadow ray or texture is used.
-        vec3 cloudNormal = normalize(radialUp * 0.82 - billowSample.yzw * 0.65);
-        float diffuse = max(dot(cloudNormal, sunDirection), 0.0);
+        float diffuse;
+        if (cloudKind > 0.5) {
+          // Only the slope toward the disk affects the lighting. Compare two
+          // hardware-filtered values instead of hashing eight lattice corners.
+          float slope = billowSample.x - weatherNoise(tuft + lightStep);
+          diffuse = clamp(solarElevation * 0.85 + slope * 2.6, 0.0, 1.0);
+        } else {
+          vec3 cloudNormal = normalize(radialUp * 0.82 - billowSample.yzw * 0.65);
+          diffuse = max(dot(cloudNormal, sunDirection), 0.0);
+        }
         float sculpted = (0.42 + diffuse * 0.58) * (0.62 + topLight * 0.38);
         vec3 color = mix(vec3(0.009, 0.014, 0.026), vec3(0.87, 0.93, 1.0), day);
         color *= sculpted + (1.0 - density) * forward * 0.62;
+        if (cloudKind > 0.5) {
+          float rim = (1.0 - min(1.0,density)) * (0.35 + diffuse) * day;
+          color *= 0.74 + 0.46 * topLight + 0.38 * (wisp - 0.5);
+          color += vec3(0.82,0.92,1.0) * rim * (0.32 + forward * 0.78);
+        }
         color = mix(color, vec3(1.0, 0.48, 0.2) * (0.15 + day * 0.65), sunset * 0.64);
         color *= cloudTint;
         light += color * alpha * transmission;
@@ -149,9 +184,23 @@ export const entryClouds = /* glsl */ `
     if (t <= 0.0 || t > stopKm || t > 700.0 * cloudScale || (dot(up, ray) < 0.0 && altitude < layer)) return vec4(0.0);
     vec3 point = up * radial + ray * t;
     vec3 p = point * (0.011 / cloudScale) + vec3(time * 0.0002, 0.0, time * 0.0005);
-    float weather = entryNoise(p);
-    float strand = sin(dot(p, vec3(23.0, 1.6, 6.0)) + weather * 10.0) * 0.5 + 0.5;
-    float opacity = smoothstep(0.54, 0.77, weather + coverage) * pow(strand, 5.0) * 0.22;
+    float opacity;
+    if (cloudKind > 0.5) {
+      // Fine, wind-combed cirrus. Use the same interpolated volume as the
+      // cumulus rather than marching a third cloud deck or hashing a grid.
+      bool polar = cloudKind > 1.5 && cloudKind < 2.5;
+      vec3 jet = windShear(p, polar ? 0.85 : 0.70);
+      float curl = weatherNoise(p * 2.2);
+      vec3 q = jet * 22.0 + vec3(2.6,-1.4,1.7) * curl;
+      float veil = weatherNoise(q);
+      float filament = weatherNoise(q * 3.7 + veil * 1.3);
+      float strand = smoothstep(0.43,0.86,veil * 0.68 + filament * 0.32);
+      opacity = (0.08 + curl * 0.92) * strand * (polar ? 0.72 : cloudKind > 2.5 ? 0.47 : 0.12);
+    } else {
+      float weather = entryNoise(p);
+      float strand = sin(dot(p, vec3(23.0, 1.6, 6.0)) + weather * 10.0) * 0.5 + 0.5;
+      opacity = smoothstep(0.54, 0.77, weather + coverage) * pow(strand, 5.0) * 0.22;
+    }
     float solarElevation = dot(normalize(point), sunDirection);
     float day = smoothstep(-0.13, 0.16, solarElevation);
     float sunHeight = (solarElevation + 0.02) * 8.0;
@@ -194,7 +243,7 @@ export const entryClouds = /* glsl */ `
     if (showSolarDisk < 0.5) {
       float towardDisk = dot(ray,sun);
       float forwardScatter = smoothstep(0.76,0.999,towardDisk);
-      cloud.a *= 1.0 - 0.27*forwardScatter - 0.37*smoothstep(0.95,0.996,towardDisk);
+      cloud.a *= 1.0 - 0.27*forwardScatter - 0.51*smoothstep(0.971,0.998,towardDisk);
       cloud.rgb += vec3(0.34,0.19,0.09)*forwardScatter*(1.0-cloud.a)*stellarVisibility;
     }
     return cloud;

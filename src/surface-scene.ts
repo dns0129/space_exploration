@@ -13,6 +13,7 @@ import { createGroundGrain, groundAerialLight, groundFallbackShade, groundGrainC
   groundGrainUniforms, groundMapSampling, groundMaterialKind } from "./ground-material";
 import type { LightingQuality } from "./lighting-quality";
 import { GroundTracks } from "./ground-tracks";
+import { GroundScatter } from "./ground-scatter";
 import { buildTerrainJoin } from "./terrain-join";
 
 const meridians = 192, rings = 160;
@@ -80,11 +81,13 @@ export class SurfaceScene {
     ...stellarUniforms(), atmosphericField: { value: weatherVolume() },
     up: { value: new THREE.Vector3() }, sun: { value: new THREE.Vector3() },
     altitude: { value: 0 }, radius: { value: 6371 }, time: { value: 0 },
-    cloudVolume: { value: 0 }, cloudScale: { value: 1 }, cloudCoverage: { value: 0 },
+    cloudVolume: { value: 0 }, cloudScale: { value: 1 }, cloudCoverage: { value: 0 }, cloudKind: { value: 0 },
     cloudColor: { value: new THREE.Color() }, showSolarDisk: { value: 1 },
     boundaryAir: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   private readonly tracks = new GroundTracks();
+  private scatter?: GroundScatter;
+  private scatterLevel = 0;
   private readonly terrainUniforms = {
     ...this.tracks.uniforms,
     groundCloudSteps: { value: 8 },
@@ -202,6 +205,8 @@ export class SurfaceScene {
     return !!env.body.atmosphereKm && env.altitudeKm < env.body.atmosphereKm * 4 && !ship.warping;
   }
   configureLighting(quality: LightingQuality) {
+    this.scatterLevel = quality.level;
+    if (!quality.level) this.scatter?.hide();
     if (!quality.shadowsEnabled) { this.light.shadow.map?.dispose(); this.light.shadow.map = null; }
     if (this.light.shadow.mapSize.x !== quality.shadowSize) {
       this.light.shadow.map?.dispose(); this.light.shadow.map = null;
@@ -262,7 +267,8 @@ export class SurfaceScene {
       ? Math.asin(Math.min(1, source.radius / Math.max(sunlight.position.length(), source.radius))) : 0;
     uniforms.color.value.set(env.profile.sky);
     uniforms.altitude.value = cameraAltitudeKm;
-    const terrain = local ? groundMaterialKind(env.body.id) : 0;
+    uniforms.cloudKind.value = groundMaterialKind(env.body.id);
+    const terrain = local ? uniforms.cloudKind.value : 0;
     uniforms.terrainClouds.value = Number(terrain > 0);
     const mist = uniforms.boundaryAir.value;
     if (terrain && env.groundAltitudeKm < 2) {
@@ -367,6 +373,18 @@ export class SurfaceScene {
     // Three.js takes a HemisphereLight's direction from its world position.
     // Cancel the moving terrain anchor, including the walker's origin shift.
     this.ambient.position.copy(outward).sub(this.group.position);
+    if (env.body.id === "mann" || env.body.id === "edmunds") {
+      if (!this.scatterLevel || (!walking && env.groundAltitudeKm > 0.13)) {
+        this.scatter?.hide();
+      } else {
+        const speed = walking ? 0 : ship.velocity.length() * scale.metresPerUnit;
+        if (!this.scatter && speed < 35) {
+          this.scatter = new GroundScatter(env.body.id, this.terrainUniforms);
+          this.group.add(this.scatter.chips, this.scatter.contacts);
+        }
+        this.scatter?.update(this.scatterLevel, speed, camera, this.anchor, this.horizon!, this.collisionGround, this.terrainJoin);
+      }
+    }
   }
   private rebuildHorizon(ship: ShipDynamics, env: ShipDynamics["environment"], outward: THREE.Vector3) {
     const fields = this.terrainUniforms;
@@ -397,6 +415,8 @@ export class SurfaceScene {
     const retained = this.horizonBodyId === env.body.id ? this.horizon : undefined;
     if (!retained) {
       this.disposeCollisionGround();
+      this.scatter?.dispose();
+      this.scatter = undefined;
       this.echoTerrain?.dispose();
       this.echoTerrain = undefined;
       if (this.horizon) {
@@ -574,6 +594,7 @@ export class SurfaceScene {
     this.patchVertexOffset.value.copy(this.collisionGround.position);
   }
   dispose() {
+    this.scatter?.dispose();
     this.cloudUniforms.atmosphericField.value.dispose();
     this.terrainUniforms.fieldGrain.value?.dispose();
     this.light.shadow.dispose();
