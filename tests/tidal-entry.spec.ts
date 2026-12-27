@@ -9,6 +9,7 @@ test("暗渊大气层上下行共用一张行星图，云带和地表在交接�
   const samples = await page.evaluate(async () => {
     const THREE = await import("/node_modules/.vite/deps/three.js");
     const { SolarScene } = await import("/src/planet-scene.ts");
+    const { setSurfaceMap } = await import("/src/planet-models.ts");
     const { world } = await import("/shared/flight-state.mjs");
     const { tidalEntry } = await import("/src/atmosphere.ts");
     const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
@@ -84,13 +85,58 @@ test("暗渊大气层上下行共用一张行星图，云带和地表在交接�
           edges.push({ h, modes: [a.mode, b.mode], drawn: [a.globe, b.globe, a.ground, b.ground],
             ok: a.sky && b.sky && !a.error && !b.error, mean: total / count, changed: changed / count, lit: lit / count });
         }
-        results.push({ id, edges, avoided, cloud: middle.cloud, ground: middle.groundOpacity, sameMap: middle.sameMap });
+        const fade = [];
+        if (id === "mann") {
+          // Replay completion of the first texture just before descent. Start
+          // with the actual orbital upload path, then cross both scene modes
+          // and let the animation finish with time paused in the cockpit.
+          place(1.15);
+          const model = scene.flightModelById.get(id);
+          setSurfaceMap(model, null, 0);
+          scene.pendingSurfaceMaps.add(model.surfaceMap.file);
+          scene.updateSurfaceMaps(.14);
+          const read = () => model.mapUniforms.mapReady.value;
+          fade.push(read());
+          place(.999);
+          fade.push(read());
+          place(.83);
+          scene.setFlightPaused(true);
+          scene.lastTime = performance.now();
+          scene.stillSeconds = 1;
+          for (let i = 0; i < 5; ++i) {
+            scene.animate(scene.lastTime + 140);
+            cancelAnimationFrame(scene.frame);
+            fade.push(read(), surface.terrainUniforms.groundMapBlend.value);
+          }
+          if (scene.mapFades.has(model)) throw Error("Local fade never finished");
+          // The first image can also finish downloading inside the overlap.
+          // Re-entering space must then continue that same fade in reverse flight.
+          setSurfaceMap(model, null, 0);
+          scene.pendingSurfaceMaps.add(model.surfaceMap.file);
+          scene.surfaceMapBody = null;
+          place(.83);
+          fade.push(read(), surface.terrainUniforms.groundMapBlend.value);
+          scene.animate(scene.lastTime + 140);
+          cancelAnimationFrame(scene.frame);
+          fade.push(read(), surface.terrainUniforms.groundMapBlend.value);
+          place(1.15);
+          scene.updateSurfaceMaps(.14);
+          fade.push(read());
+          scene.updateSurfaceMaps(.7);
+          fade.push(read());
+        }
+        results.push({ id, edges, avoided, cloud: middle.cloud, ground: middle.groundOpacity, sameMap: middle.sameMap, fade });
       }
     } finally { scene.dispose(); }
     return results;
   });
   expect(errors).toEqual([]);
   for (const sample of samples) {
+    if (sample.id === "mann") {
+      const expected = [.2, .2, .4, .4, .6, .6, .8, .8, 1, 1, 1, 1, 0, 0, .2, .2, .4, 1];
+      expect(sample.fade).toHaveLength(expected.length);
+      sample.fade.forEach((value, i) => expect(value, "fade " + i).toBeCloseTo(expected[i], 5));
+    }
     expect(sample.sameMap, sample.id).toBe(true);
     expect(sample.cloud).toBeCloseTo(.5, 4);
     expect(sample.ground).toBeCloseTo(.5, 4);

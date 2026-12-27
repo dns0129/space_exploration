@@ -953,14 +953,23 @@ export class SolarScene {
     publishMetric(canvas, "textureCacheCount", String(count));
   }
 
+  private advanceMapFade(model: PlanetModel, delta: number) {
+    const ready = model.mapUniforms!.mapReady;
+    if (ready.value < 1) this.flightFrameDirty = true;
+    ready.value = Math.min(1, ready.value + delta / 0.7);
+    if (ready.value >= 1) this.mapFades.delete(model);
+  }
+
+  /** Only the shared globe can still be fading while orbital work is suspended. */
+  private tidalMapFade() {
+    if (!this.mapFades.size || !this.surfaceMapBody || this.dynamics?.systemId !== "black-hole") return;
+    const model = this.flightModelById.get(this.surfaceMapBody);
+    return model && this.mapFades.has(model) ? model : undefined;
+  }
+
   private updateSurfaceMaps(delta: number) {
     if (this.pendingSurfaceMaps.size) this.applyPendingSurfaceMaps();
-    for (const model of this.mapFades) {
-      const ready = model.mapUniforms!.mapReady;
-      if (ready.value < 1) this.flightFrameDirty = true;
-      ready.value = Math.min(1, ready.value + delta / 0.7);
-      if (ready.value >= 1) this.mapFades.delete(model);
-    }
+    for (const model of this.mapFades) this.advanceMapFade(model, delta);
     if (!this.flying && this.currentModel) this.touchSurfaceMap(this.currentModel.body.id);
   }
 
@@ -1574,7 +1583,8 @@ export class SolarScene {
       // A still, paused scene only needs a new sample after an input, a
       // resource completion or a camera change. Zero marks pending HUD data.
       if (this.flightPaused && !this.bridgeView && this.stillSeconds > 0.4 && !this.flightFrameDirty
-        && !this.photoCapture && (this.renderPolicy.mode === "surface" || (!this.mapFades.size && !this.pendingSurfaceMaps.size))
+        && !this.photoCapture && (this.renderPolicy.mode === "surface" ? !this.tidalMapFade()
+          : !this.mapFades.size && !this.pendingSurfaceMaps.size)
         && this.flightMetrics > 0 && this.flightCameraQuiet()) {
         const earth = this.renderPolicy.mode === "space" && this.flightModelById.get("earth");
         const retry = this.earthUpgradeAt > 0 && this.earthUpgradeDue(time);
@@ -1784,7 +1794,12 @@ export class SolarScene {
     this.stationInterior?.leave();
     this.explorerView.group.visible = false;
     this.flightFrameDirty = true;
-    this.surfaceScene.releaseLocalDraw();
+    this.surfaceScene.releaseIdleSurface();
+    // Retire the last frame's references to the disposed terrain arrays.
+    // Other scenes keep their render lists and can still resume immediately.
+    const surfaceList = this.renderer.renderLists.get(this.surfaceWorldScene, 0);
+    surfaceList.init();
+    surfaceList.finish();
     this.renderPolicy.reset();
     this.resumeSpaceWork();
     publishMetric(this.renderer.domElement, "renderMode", "observation");
@@ -2160,6 +2175,7 @@ export class SolarScene {
       publishMetric(this.container, "asteroidBelt", String(this.asteroidBelt.visible));
     } else if (!surface) publishMetric(this.container, "asteroidBelt", "false");
     // CPU positions remain in double precision. GPU objects are relative to the ship.
+    const sawGlobe = orbitalWeight > 0 && this.flightModelById.get(environment.body.id)?.group.visible;
     for (const model of this.flightModels) model.group.visible = false;
     const stars = ship.activeBodies.filter(body => body.kind === "star" || body.kind === "black-hole");
     const localStar = stars.reduce((closest, body) =>
@@ -2188,13 +2204,15 @@ export class SolarScene {
       if (model.body.hostStarId === "gargantua") {
         for (const uniform of model.timeUniforms) uniform.value = ship.elapsed;
         if (model.orbitalCloudOpacity) model.orbitalCloudOpacity.value = localGlobe ? orbitalWeight : 1;
-        // Ascending directly from the ground can create the orbital globe
-        // before space streaming resumes. Share the resident image immediately.
+        // The scene switch must not complete an in-progress fade. When the
+        // first image arrives here, fade it only over an already visible globe.
         if (localGlobe && model.mapUniforms && model.surfaceMap) {
           const map = this.textures.surface(model.surfaceMap.file);
-          if (map && (model.mapUniforms.detailMap.value !== map || model.mapUniforms.mapReady.value < 1)) {
-            setSurfaceMap(model, map, 1);
-            this.mapFades.delete(model);
+          if (map && model.mapUniforms.detailMap.value !== map) {
+            const fade = sawGlobe && !model.mapUniforms.detailMap.value;
+            setSurfaceMap(model, map, fade ? 0 : 1);
+            if (fade) this.mapFades.add(model);
+            else this.mapFades.delete(model);
           }
         }
       }
@@ -2262,7 +2280,7 @@ export class SolarScene {
       body && this.orbitalLightCache.get(body)?.samples[0]);
   }
 
-  private updateFlightCamera(blend: number, environment = this.dynamics!.environment) {
+  private updateFlightCamera(blend: number, environment = this.dynamics!.environment, delta = 0) {
     const ship = this.dynamics!;
     if (this.bridgeView) {
       const interior = this.stationInterior!;
@@ -2459,9 +2477,13 @@ export class SolarScene {
     this.renderer.domElement.setAttribute("aria-label", this.walking
       ? "地表探索：WASD 行走，Shift 奔跑，空格跳跃，方向键或拖动看向，E 返回飞船"
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
-    if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
-      this.walking ? this.walker : undefined, environment, this.stellarSamples, parked, orbitalWeight);
-    else this.updateOrbitalSky(ship, environment);
+    if (mode === "surface") {
+      const fade = this.tidalMapFade();
+      if (fade) this.advanceMapFade(fade, delta);
+      this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
+        this.walking ? this.walker : undefined, environment, this.stellarSamples, parked, orbitalWeight,
+        fade?.mapUniforms?.mapReady.value ?? 1);
+    } else this.updateOrbitalSky(ship, environment);
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);
     this.ship.gear.visible = ship.landingPhase !== "manual" || (environment.profile.solid && environment.groundAltitudeKm < 1);
@@ -2502,7 +2524,7 @@ export class SolarScene {
     // the allowed altitude band caused perpetual projection drift while paused.
     // Rendering reads the same terrain and atmosphere sample after physics and any system transition.
     const environment = ship.environment;
-    this.updateFlightCamera(transfer ? 1 : this.flightPaused ? 0 : 1 - Math.exp(-delta * 9), environment);
+    this.updateFlightCamera(transfer ? 1 : this.flightPaused ? 0 : 1 - Math.exp(-delta * 9), environment, delta);
     if (!this.flightPaused && (this.inStation || this.renderPolicy.mode === "space" || ship.systemId === "black-hole"))
       for (const model of this.flightModels) {
         if (!model.group.visible) continue;

@@ -368,6 +368,18 @@ export class SurfaceScene {
     this.invalidateLanderShadow();
   }
 
+  /** Leaving flight retires the walker's mesh and shadow targets. Keep the
+   * globe and its materials available for returning to the same landing site. */
+  releaseIdleSurface() {
+    this.releaseLocalDraw();
+    this.disposeCollisionGround();
+    const shadow = this.light.shadow;
+    shadow.dispose();
+    // LightShadow.dispose() frees the targets but keeps both references.
+    // Three allocates fresh targets on the next render only when null.
+    shadow.map = shadow.mapPass = null;
+  }
+
   renderLocal(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     // Only the colour pass of the two close grids can be clipped. Neither
     // Rapier nor terrain stitching should ever see the reduced index ranges.
@@ -405,7 +417,8 @@ export class SurfaceScene {
 
   update(ship: ShipDynamics, camera: THREE.PerspectiveCamera, sunlight: THREE.PointLight,
     walker?: WalkingDynamics, env = ship.environment,
-    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), parked = false, orbitalWeight = 0) {
+    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), parked = false,
+    orbitalWeight = 0, groundMapBlend = 1) {
     this.updateSky(ship, camera, sunlight, env, true, walker, samples);
     const tidal = ship.systemId === "black-hole";
     // The sky still has to attenuate the part of the orbital globe showing
@@ -472,7 +485,7 @@ export class SurfaceScene {
     this.terrainUniforms.groundAtmosphere.value = env.body.atmosphereKm ? day : 0;
     this.terrainUniforms.groundMapReady.value = Number(this.horizonMapBodyId === env.body.id && !!this.terrainUniforms.groundHorizonMap.value);
     this.terrainUniforms.groundCloudMapReady.value = Number(this.horizonMapBodyId === env.body.id && !!this.terrainUniforms.groundHorizonCloudMap.value);
-    this.terrainUniforms.groundMapBlend.value = 1;
+    this.terrainUniforms.groundMapBlend.value = groundMapBlend;
     this.terrainUniforms.groundCloudMapBlend.value = THREE.MathUtils.smoothstep(env.altitudeKm, 18, 36);
     if (tidal) this.terrainUniforms.groundCloudMapBlend.value =
       THREE.MathUtils.smoothstep(this.cloudUniforms.altitude.value, 16 * this.cloudUniforms.cloudScale.value,
@@ -728,13 +741,11 @@ export class SurfaceScene {
     this.patchVertexOffset.value.copy(this.collisionGround.position);
   }
   dispose() {
-    this.releaseLocalDraw();
+    this.releaseIdleSurface();
     this.bindHorizonMaps(null, null);
     this.scatter?.dispose();
     this.cloudUniforms.atmosphericField.value.dispose();
     this.terrainUniforms.fieldGrain.value?.dispose();
-    this.light.shadow.dispose();
-    this.disposeCollisionGround();
     this.echoTerrain?.dispose();
     this.horizon?.geometry.dispose();
     (this.horizon?.material as THREE.Material | undefined)?.dispose();
