@@ -81,10 +81,11 @@ try {
   // Stream the exact exported document through an ordinary origin, then disconnect.
   // This avoids duplicating a 100+ MiB document through CDP's setContent payload.
   // Only the document request is allowed; every image, script and style is embedded.
-  await page.goto(documentUrl + "#planet=earth", { waitUntil: "load", timeout: 60_000 });
+  await page.goto(documentUrl + "#planet=earth", { waitUntil: "load", timeout: 90_000 });
   await context.setOffline(true);
   assert.equal(await page.locator('script[type="application/x-voyager-image"]').count(), textureCount);
   await new Promise((resolve) => origin.close(resolve));
+  const nativeMaps = { mars: "mars-real-8k.jpg", moon: "moon-real-8k.jpg", mann: "mann-8k.jpg" };
   for (const id of [
     "earth",
     "mercury",
@@ -114,7 +115,7 @@ try {
     await page.waitForFunction(
       (body) => document.querySelector("#canvas-host")?.dataset.body === body,
       id,
-      { timeout: 30_000 },
+      { timeout: 90_000 },
     );
     if (id === "earth") {
       await page.locator("#quality").selectOption("ultra");
@@ -128,23 +129,32 @@ try {
       await page.getByRole("button", { name: "重置视角" }).click();
       console.log("Offline Earth: embedded 8K maps and native 16K tiles rendered without network requests");
     }
-    if (id === "mars" || id === "moon") {
+    const tidal = ["miller", "mann", "edmunds"].includes(id);
+    if (nativeMaps[id]) {
       await page.locator('#quality').selectOption('ultra');
-      await expect(page.locator("canvas")).toHaveAttribute("data-surface-map", `${id}-real-8k.jpg`);
+      await expect(page.locator("canvas")).toHaveAttribute("data-surface-map", nativeMaps[id], { timeout: 60000 });
       await expect(page.locator("canvas")).toHaveAttribute("data-surface-resolution", "8192x4096", { timeout: 60000 });
       console.log(`Offline ${id}: native 8K imagery loaded without network requests`);
+    } else if (tidal) {
+      await expect(page.locator("canvas")).toHaveAttribute("data-surface-map", `low/${id}-4k.jpg`, { timeout: 60000 });
+      await expect(page.locator("canvas")).toHaveAttribute("data-surface-resolution", "2048x1024", { timeout: 60000 });
     }
     // Late in the full offline tour, software WebGL may need more than the
     // default 30 s to present a stable frame of an existing complex model.
     // Keep the actual rendered-pixel assertion and bound the wait as for Earth.
-    const shot = PNG.sync.read(await page.locator("canvas").screenshot({ timeout: 90000, animations: "disabled" }));
+    const shot = PNG.sync.read(await page.locator("canvas").screenshot({
+      timeout: 90000, animations: "disabled",
+      // Locator screenshots include overlapping HUD elements. Keep the new
+      // worlds' pixel check independent of labels and bright toolbars.
+      style: tidal ? "body * { visibility: hidden !important } #canvas-host canvas { visibility: visible !important }" : undefined,
+    }));
     let surface = 0;
     for (let i = 0; i < shot.data.length; i += 4) {
       if (shot.data[i] + shot.data[i + 1] + shot.data[i + 2] > 240) surface++;
     }
     assert(surface > 6000, `${id}: rendered surface is missing`);
     console.log(`Offline ${id}: ${surface} rendered surface pixels`);
-    if (id === "mars" || id === "moon") await page.locator("#quality").selectOption("standard");
+    if (nativeMaps[id]) await page.locator("#quality").selectOption("standard");
   }
   await page.locator(".brand").click();
   await page.waitForFunction(
@@ -231,7 +241,7 @@ try {
   file.on("request", request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
   const fileUrl = new URL("../dist-standalone/voyager-warp.html#map=black-hole&orbit=mann", import.meta.url);
   await file.goto(fileUrl.href, { waitUntil: "load", timeout: 90000 });
-  await expect(file.locator("#star-map")).toHaveAttribute("data-parent", "mann");
+  await expect(file.locator("#star-map")).toHaveAttribute("data-parent", "mann", { timeout: 90000 });
   await verifyTidalLanding(file, "mann", { fromMap: true, reload: true });
   await disconnected.close();
   assert.deepEqual(errors, []);

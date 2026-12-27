@@ -90,6 +90,7 @@ try {
         : { viewport: { width: 1440, height: 1000 } }),
       reducedMotion: "reduce",
     });
+    context.setDefaultTimeout(90000);
     const page = await context.newPage();
     const errors = [],
       requests = [],
@@ -221,8 +222,8 @@ try {
       if (id === "mars") await page.locator('button[data-body="mars"]').click();
       else await page.locator("#satellite-target").selectOption(id);
       await expect(page.locator("#canvas-host")).toHaveAttribute("data-body", id, { timeout: 45000 });
-      await expect(page.locator("canvas")).toHaveAttribute("data-surface-map", `${id}-real${mobile ? "" : "-8k"}.jpg`);
-      await expect(page.locator("canvas")).toHaveAttribute("data-surface-resolution", mobile ? "4096x2048" : "8192x4096");
+      await expect(page.locator("canvas")).toHaveAttribute("data-surface-map", `${id}-real${mobile ? "" : "-8k"}.jpg`, { timeout: 60000 });
+      await expect(page.locator("canvas")).toHaveAttribute("data-surface-resolution", mobile ? "4096x2048" : "8192x4096", { timeout: 60000 });
     }
     await page.getByRole("link", { name: "星际探索首页", exact: true }).click();
     await page.getByRole("link", { name: "立即启航", exact: true }).click();
@@ -322,6 +323,21 @@ try {
     await verifyBridgeEarthShot(page);
     await verifyStarMap(page);
     await verifyTidalLanding(page, mobile ? "edmunds" : "miller");
+    // Start again through the deployed homepage. This also checks that
+    // reloading a surface checkpoint keeps the build and the flight route.
+    await page.goto(origin + base);
+    const routeStart = requests.length;
+    await page.locator('#tidal-worlds [data-route="mann"]').click();
+    await expect(page.locator("#star-map")).toHaveAttribute("data-parent", "mann", { timeout: 90000 });
+    assert.equal(new URL(page.url()).searchParams.get("build"), version.revision);
+    await verifyTidalLanding(page, "mann", { fromMap: true, reload: true });
+    const restoredRoute = new URL(page.url());
+    assert.equal(restoredRoute.searchParams.get("build"), version.revision);
+    assert.equal(restoredRoute.searchParams.get("mode"), "flight");
+    const routeTextures = requests.slice(routeStart).map(url => new URL(url).pathname)
+      .filter(path => path.startsWith(base + "textures/"));
+    assert(routeTextures.some(path => path.includes("/mann-")), "The Mann route must load its own map");
+    assert(!routeTextures.some(path => path.includes("/earth-")), "Direct landing must not preload Earth maps");
     // A changed deployment offers refresh and leaves the current flight intact.
     await page.route("**/version.json?*", (route) =>
       route.fulfill({
@@ -362,7 +378,7 @@ try {
     assert.deepEqual(failed, [], "All deployed paths must return successfully");
     assert.deepEqual(errors, [], "Online website must have no browser errors");
     console.log(
-      `${name}: homepage, planet links, rendered game, direct flight, local save after refresh, warp, station docking/interior save/restore and deployment update passed`,
+      `${name}: homepage, planet links, rendered game, direct flight, local save after refresh, warp, station docking/interior, direct Mann landing, walking restore and deployment update passed`,
     );
     await context.close();
   }

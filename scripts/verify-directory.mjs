@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { chromium, expect } from '@playwright/test';
+import { verifyTidalLanding } from './verify-black-hole.mjs';
 import { createVoyagerServer } from '../dist-directory/server/server.mjs';
 import { world } from '../dist-directory/shared/flight-state.mjs';
 import { terrainHeightKm, LANDING_CLEARANCE_KM, TERRAIN_VERSION } from '../dist-directory/shared/surface.mjs';
@@ -17,6 +18,7 @@ const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_C
 const errors = [], external = [], requests = [];
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  context.setDefaultTimeout(90000);
   const page = await context.newPage();
   page.on('pageerror',error => errors.push(error.message));
   page.on('console',message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -67,10 +69,21 @@ try {
   await page.locator('#flight-resume').click();
   await expect(page.locator('#flight-ui')).toHaveAttribute('data-exploration','walking',{timeout:60000});
   assert(requests.some(url=>/\/rapier-[^/]+\.js/.test(url)),'First surface walking must load the separate Rapier module');
+  // Run the real map entry after the seeded Earth save. A browser-local
+  // fallback alone must not pass the directory package's server check.
+  const routeStart = requests.length;
+  await page.goto(origin + '/#map=black-hole&orbit=edmunds');
+  await expect(page.locator('#star-map')).toHaveAttribute('data-parent','edmunds',{timeout:90000});
+  await verifyTidalLanding(page, 'edmunds', { fromMap: true, reload: true });
+  const tidalSave = await (await page.request.get(origin+'/api/flight/save')).json();
+  assert.equal(tidalSave.state.systemId,'black-hole');
+  assert.equal(tidalSave.state.walking.bodyId,'edmunds');
+  assert(requests.slice(routeStart).some(url => /\/textures\/(?:low\/)?edmunds-(?:4|8)k\.jpg$/.test(new URL(url).pathname)),
+    'The directory build must load its own Edmunds map');
   assert.deepEqual(external,[]); assert.deepEqual(errors,[]);
   await mkdir('test-results/directory',{recursive:true});
   await writeFile('test-results/directory/verification.json',JSON.stringify({ external, errors, requests, result:'passed' },null,2)+'\n');
-  console.log('PASS resource-directory package: local assets only, lazy terrain and Rapier, server saves and surface walking/restoration.');
+  console.log('PASS resource-directory package: local assets only, lazy terrain and Rapier, Earth and Edmunds walking/restoration with server saves.');
 } finally {
   await browser.close(); await new Promise(resolve=>server.close(resolve)); await rm(dataDir,{recursive:true,force:true});
 }
