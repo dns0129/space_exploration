@@ -1,3 +1,6 @@
+/** Fraction of a tidal world's atmosphere height where globe and local ground overlap. */
+export const tidalEntry = { lower: 0.68, upper: 0.98 } as const;
+
 /** Optical density is deliberately broader than aerodynamic density for a readable entry transition. */
 export function atmosphereStrength(id: string) {
   if (id === "miller") return 0.71;

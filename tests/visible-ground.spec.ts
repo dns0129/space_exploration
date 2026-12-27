@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { ShipDynamics } from "../src/ship-dynamics";
 import { SurfaceScene } from "../src/surface-scene";
 import { tidalLandingPoint } from "../src/tidal-worlds";
+import { tidalEntry } from "../src/atmosphere";
 import { VisibleGround } from "../src/visible-ground";
 import type { WalkingDynamics } from "../src/walking-dynamics";
 import { buildWalkingTerrain, PATCH_HALF_EXTENT_M, terrainTopology } from "../src/walking-terrain";
@@ -118,10 +119,10 @@ test("三处真实地形的裁剪保持索引顺序、接缝和浮动原点，�
   expect(disposed).toBe(proxies.size);
 });
 
-test("掠过山脊时沿用裁剪网格，升至 16 公里才释放", () => {
+test("月面掠过山脊时沿用裁剪网格，升至 16 公里才释放", () => {
   const scene = new THREE.Scene(), surface = new SurfaceScene(), ship = new ShipDynamics();
   const camera = new THREE.PerspectiveCamera(58, 1.5, .03, 3e7), sun = new THREE.PointLight();
-  expect(ship.placeOnSurface("mann", tidalLandingPoint("mann")!)).toBeNull();
+  expect(ship.placeOnSurface("moon", [0, 0, -1])).toBeNull();
   const env = ship.environment;
   sun.position.copy(ship.position).negate();
   camera.position.copy(ship.localPositionM).add(new THREE.Vector3(12, 26, 76).applyQuaternion(ship.orientation));
@@ -154,6 +155,42 @@ test("掠过山脊时沿用裁剪网格，升至 16 公里才释放", () => {
   } finally {
     surface.dispose();
   }
+});
+
+test("冰谷着陆、攀升和上层大气交接共用一份裁剪几何，升出交接区后释放", () => {
+  const scene = new THREE.Scene(), surface = new SurfaceScene(), ship = new ShipDynamics();
+  const camera = new THREE.PerspectiveCamera(58, 1.5, .03, 3e7), sun = new THREE.PointLight();
+  expect(ship.placeOnSurface("mann", tidalLandingPoint("mann")!)).toBeNull();
+  const env = ship.environment, height = env.body.atmosphereKm!;
+  sun.position.copy(ship.position).negate();
+  camera.position.copy(ship.localPositionM).add(new THREE.Vector3(12, 26, 76).applyQuaternion(ship.orientation));
+  camera.up.copy(env.outward);
+  camera.lookAt(ship.localPositionM);
+  let drawn: THREE.BufferGeometry | undefined, released = 0;
+  const renderer = { shadowMap: { type: THREE.PCFSoftShadowMap },
+    render: () => { if (surface.group.visible) drawn = surface["horizon"]!.geometry; } } as unknown as THREE.WebGLRenderer;
+  const fly = (altitudeKm: number) => {
+    const weight = THREE.MathUtils.smoothstep(altitudeKm / height, tidalEntry.lower, tidalEntry.upper);
+    surface.update(ship, camera, sun, undefined, { ...env, altitudeKm, groundAltitudeKm: altitudeKm },
+      undefined, false, weight);
+    drawn = undefined;
+    surface.renderLocal(renderer, scene, camera);
+    return drawn as THREE.BufferGeometry | undefined;
+  };
+  try {
+    const upper = tidalEntry.upper * height;
+    const clipped = fly(upper - .1);
+    expect(clipped).toBeDefined();
+    expect(clipped).not.toBe(surface["horizon"]!.geometry);
+    clipped!.addEventListener("dispose", () => ++released);
+    for (const km of [height * .68, height * .5, 16, 1, 0, 14, 16, height * .82]) expect(fly(km)).toBe(clipped);
+    expect(fly(upper + .5)).toBeUndefined();
+    expect(fly(upper - .5)).toBe(clipped);
+    expect(released).toBe(0);
+    expect(fly(upper + 2.1)).toBeUndefined();
+    expect(released).toBe(1);
+    expect(fly(upper - .5)).not.toBe(clipped);
+  } finally { surface.dispose(); }
 });
 
 test("停船、步行、转身与完整地表逐像素一致，并释放额外 WebGL 几何", async ({ page }) => {

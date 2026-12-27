@@ -31,7 +31,7 @@ import { HdrPipeline } from "./hdr-pipeline";
 import { publishMetric, RenderMetrics } from "./render-metrics";
 import { lightingQuality } from "./lighting-quality";
 import { bridgeEarthState, Earthshine } from "./bridge-lighting";
-import { atmosphereStrength } from "./atmosphere";
+import { atmosphereStrength, tidalEntry } from "./atmosphere";
 import { surfaceProfile, LANDING_CLEARANCE_KM } from "../shared/surface.mjs";
 import { projectFlightTarget } from "./flight-target";
 import type { FlightTargetStats } from "./flight-target";
@@ -2120,7 +2120,7 @@ export class SolarScene {
     }
   }
 
-  private updateSpaceWorld(environment: FlightEnvironment, surface = false) {
+  private updateSpaceWorld(environment: FlightEnvironment, surface = false, orbitalWeight = 0) {
     const ship = this.dynamics!;
     // Keep a completed Earth set on descent. Other surfaces and star systems
     // have no use for it. Never park a half-uploaded batch behind ground work.
@@ -2170,7 +2170,8 @@ export class SolarScene {
       // The local deck replaces the surrounding megastructure while inside it.
       if (this.aboardStarship && body.id === "earth-station") continue;
       // A local sun disc cannot stand in for the resolved accretion disk.
-      if (surface && (body.id === environment.body.id || (body.id === localStar.id && body.kind === "star"))) continue;
+      const localGlobe = surface && body.id === environment.body.id;
+      if ((localGlobe && !orbitalWeight) || (surface && body.id === localStar.id && body.kind === "star")) continue;
       this.flightRelative.fromArray(body.position).sub(ship.position);
       const observerDistance = this.inStation
         ? this.flightRelative.distanceTo(this.camera.position) : this.flightRelative.length();
@@ -2186,6 +2187,16 @@ export class SolarScene {
       // atmosphere. A hidden planet must not come back with an old cloud map.
       if (model.body.hostStarId === "gargantua") {
         for (const uniform of model.timeUniforms) uniform.value = ship.elapsed;
+        if (model.orbitalCloudOpacity) model.orbitalCloudOpacity.value = localGlobe ? orbitalWeight : 1;
+        // Ascending directly from the ground can create the orbital globe
+        // before space streaming resumes. Share the resident image immediately.
+        if (localGlobe && model.mapUniforms && model.surfaceMap) {
+          const map = this.textures.surface(model.surfaceMap.file);
+          if (map && (model.mapUniforms.detailMap.value !== map || model.mapUniforms.mapReady.value < 1)) {
+            setSurfaceMap(model, map, 1);
+            this.mapFades.delete(model);
+          }
+        }
       }
       this.configureModelLighting(model);
       this.updateModelLighting(model);
@@ -2328,7 +2339,12 @@ export class SolarScene {
         this.touchSurfaceMap(id, id); // retry a failed load after the cache's cooldown
       }
     }
-    this.updateSpaceWorld(environment, mode === "surface");
+    // At the top of the atmosphere, retain the colour of the orbital surface
+    // and its cloud silhouette behind the local terrain. Both cuts of the
+    // altitude hysteresis see the same globe. No extra target or texture.
+    const orbitalWeight = mode === "surface" && ship.systemId === "black-hole" && environment.body.atmosphereKm
+      ? THREE.MathUtils.smoothstep(environment.altitudeKm / environment.body.atmosphereKm, tidalEntry.lower, tidalEntry.upper) : 0;
+    this.updateSpaceWorld(environment, mode === "surface", orbitalWeight);
     this.updateStellarSources(ship);
     // The local 24 m lander and the 10 km orbital representation share one
     // silhouette. Interpolate in log space to keep the camera outside the
@@ -2444,7 +2460,7 @@ export class SolarScene {
       ? "地表探索：WASD 行走，Shift 奔跑，空格跳跃，方向键或拖动看向，E 返回飞船"
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
     if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
-      this.walking ? this.walker : undefined, environment, this.stellarSamples, parked);
+      this.walking ? this.walker : undefined, environment, this.stellarSamples, parked, orbitalWeight);
     else this.updateOrbitalSky(ship, environment);
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);

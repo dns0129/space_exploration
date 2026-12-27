@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { ShipDynamics } from "./ship-dynamics";
 import type { BodyId } from "./solar-system";
 import type { WalkingDynamics } from "./walking-dynamics";
-import { atmosphereCloudProfile, atmosphereScattering, atmosphereStrength } from "./atmosphere";
+import { atmosphereCloudProfile, atmosphereScattering, atmosphereStrength, tidalEntry } from "./atmosphere";
 import { entryClouds, groundEntryClouds } from "./entry-clouds";
 import { weatherShader, weatherVolume } from "./weather-volume";
 import { unitTerrainSampler } from "../shared/surface.mjs";
@@ -371,8 +371,9 @@ export class SurfaceScene {
   renderLocal(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     // Only the colour pass of the two close grids can be clipped. Neither
     // Rapier nor terrain stitching should ever see the reduced index ranges.
-    if (!this.group.visible || !this.clipGround || renderer.shadowMap.type === THREE.VSMShadowMap) {
-      this.visibleGround.dispose();
+    const canClip = this.clipGround && renderer.shadowMap.type !== THREE.VSMShadowMap;
+    if (!this.group.visible || !canClip) {
+      if (!canClip) this.visibleGround.dispose();
       renderer.render(scene, camera);
       return;
     }
@@ -404,8 +405,19 @@ export class SurfaceScene {
 
   update(ship: ShipDynamics, camera: THREE.PerspectiveCamera, sunlight: THREE.PointLight,
     walker?: WalkingDynamics, env = ship.environment,
-    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), parked = false) {
+    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), parked = false, orbitalWeight = 0) {
     this.updateSky(ship, camera, sunlight, env, true, walker, samples);
+    const tidal = ship.systemId === "black-hole";
+    // The sky still has to attenuate the part of the orbital globe showing
+    // through the translucent terrain. Skip the near mesh at full altitude.
+    if (orbitalWeight > 0) this.skyMaterial.uniforms.terrainClouds.value = 0;
+    if (orbitalWeight === 1) {
+      // Avoid uploading the same grid on short oscillations at the upper edge.
+      this.clipGround = this.clipGround && this.horizonBodyId === env.body.id
+        && env.altitudeKm < (env.body.atmosphereKm ?? 0) * tidalEntry.upper + 2;
+      this.group.visible = false;
+      return;
+    }
     const center = new THREE.Vector3().fromArray(env.body.position);
     const sun = sunlight.position.clone().normalize();
     const day = THREE.MathUtils.smoothstep(env.outward.dot(sun), -0.18, 0.12);
@@ -427,14 +439,15 @@ export class SurfaceScene {
     }
     this.group.position.copy(shipLocal).add(this.anchor).sub(shipRadialM);
     this.horizon!.position.set(0, 0, 0);
+    this.horizon!.material.opacity = 1 - orbitalWeight;
     this.terrainUniforms.groundCamera.value.copy(camera.position).sub(this.group.position);
     this.updateCollisionGround(env.body.id, walker);
     this.terrainUniforms.fieldTime.value = ship.elapsed;
     this.terrainUniforms.fieldClose.value = env.profile.solid
       ? 1 - THREE.MathUtils.smoothstep(env.groundAltitudeKm, 2, grainLimitKm) : 0;
-    // On ascent keep an existing clipped buffer for two more kilometres.
-    // Crossing successive ridges should not re-upload a globe each time.
-    this.clipGround = env.profile.solid && env.groundAltitudeKm < grainLimitKm + (this.clipGround ? 2 : 0);
+    // The tidal worlds already need the clipped mesh during orbital entry.
+    // Reuse it down to the landing site. Other bodies only need the near grid.
+    this.clipGround = env.profile.solid && (tidal || env.groundAltitudeKm < grainLimitKm + (this.clipGround ? 2 : 0));
     this.terrainUniforms.fieldDay.value = day * (samples[0]?.visibility ?? 0);
     if (env.body.id === "miller" && samples[0]) {
       this.terrainUniforms.fieldShadowAngle.value = samples[0].body.radius / Math.max(sunlight.position.length(), 1e-6);
@@ -446,7 +459,6 @@ export class SurfaceScene {
     }
     this.terrainUniforms.groundSun.value.copy(sun);
     const barnard = env.body.systemId === "barnard";
-    const tidal = ship.systemId === "black-hole";
     this.tracks.update(tidal ? walker : undefined, ship.elapsed, this.anchor,
       this.terrainUniforms.fieldEast.value, this.terrainUniforms.fieldNorth.value);
     this.terrainUniforms.groundLightTint.value.set(0xffffff);

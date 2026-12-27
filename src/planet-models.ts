@@ -21,6 +21,7 @@ export interface PlanetModel {
   spinning: { object: THREE.Object3D; rate: number }[];
   timeUniforms: THREE.IUniform<number>[];
   ringsEnabled?: THREE.IUniform<number>;
+  orbitalCloudOpacity?: THREE.IUniform<number>;
   /** Photographic or concept map shared by the surface (or Venus cloud deck) material. */
   surfaceMap?: SurfaceMap;
   mapUniforms?: SurfaceMapUniforms;
@@ -524,7 +525,7 @@ const tidalCloudsFragment = /* glsl */ `
   ${weatherShader}
   #include <logdepthbuf_pars_fragment>
   uniform vec3 sunDirection, cloudTint;
-  uniform float uTime, weatherKind;
+  uniform float uTime, weatherKind, orbitalCloudOpacity;
   varying vec3 vNormal;
   void main() {
     vec3 radial = normalize(vNormal);
@@ -533,7 +534,7 @@ const tidalCloudsFragment = /* glsl */ `
     float edge = 1.0-smoothstep(0.03,0.50,cover);
     vec3 color = cloudTint*(vec3(0.007) + light*(0.96 + 0.24*edge));
     #include <logdepthbuf_fragment>
-    gl_FragColor = vec4(color,cover);
+    gl_FragColor = vec4(color, cover * orbitalCloudOpacity);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`;
@@ -801,6 +802,7 @@ export function createPlanetModel(
   }
   if (body.systemId === "black-hole" && body.kind === "planet") {
     const volume = weatherVolume();
+    model.orbitalCloudOpacity = { value: 1 };
     const clouds = new THREE.Mesh(
       new THREE.SphereGeometry(1 + (body.id === "edmunds" ? 14 : 8) / body.radiusKm, 128, 96),
       new THREE.ShaderMaterial({
@@ -808,6 +810,7 @@ export function createPlanetModel(
         uniforms: {
           ...stellarUniforms(body.hostStarId), sunDirection: { value: sunDirection }, uTime,
           atmosphericField: { value: volume },
+          orbitalCloudOpacity: model.orbitalCloudOpacity,
           cloudTint: { value: new THREE.Color(body.id === "edmunds" ? "#fdd6b3" : "#e3efff") },
           weatherKind: { value: body.id === "miller" ? 1 : body.id === "mann" ? 2 : 3 },
         },
