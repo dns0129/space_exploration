@@ -59,6 +59,33 @@ test("键盘激活按钮不会刹车，焦点转移后的按键仍能释放", as
   expect((await input()).throttle).toBe(0);
 });
 
+test("按住 W 持续移动，离舱、返舱和暂停后需松开再按", async ({ page }) => {
+  const throttle = () => page.evaluate(() => (window as any).controls.read().throttle);
+  const pressAgain = async () => {
+    await page.keyboard.up("KeyW");
+    await page.keyboard.down("KeyW");
+    expect(await throttle()).toBe(1);
+  };
+  await page.locator("canvas").focus();
+  await page.keyboard.down("KeyW");
+  expect(await throttle()).toBe(1);
+  await page.keyboard.down("KeyW"); // Native repeat while still in flight.
+  expect(await throttle()).toBe(1);
+  expect(await throttle()).toBe(1);
+  for (const walking of [true, false]) {
+    await page.evaluate(on => (window as any).controls.setWalking(on), walking);
+    await page.keyboard.down("KeyW");
+    expect(await throttle()).toBe(0);
+    await pressAgain();
+  }
+  await page.evaluate(() => (window as any).controls.clear());
+  await page.keyboard.down("KeyW");
+  expect(await throttle()).toBe(0);
+  await pressAgain();
+  await page.keyboard.up("KeyW");
+  expect(await throttle()).toBe(0);
+});
+
 test("两帧之间短按只跳一次，取消、失焦和返舱后不重放", async ({ page }, info) => {
   // No render loop consumes input in this fixture. Every down/up pair below
   // finishes before the two explicit samples, even on high refresh displays.

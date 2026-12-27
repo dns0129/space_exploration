@@ -309,6 +309,29 @@
 .flight-toolbar #starship-helm { order: -2; grid-column: 1 / -1; }
 .ui-workspace:not(.ui-compact) .flight-toolbar #flight-camera { order: -1; grid-column: 1 / -1; }
 .flight-toolbar :is([data-open-graphics], #flight-quality) { order: 1; }
+.flight-toolbar #flight-save-note {
+  display: none;
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: #ffd89d;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px), (max-height: 620px) and (orientation: landscape) {
+  .ui-workspace:not(.ui-compact) .flight-toolbar #flight-save-note:not([hidden]) { display: block; }
+}
+@media (min-width: 801px) and (min-height: 621px) {
+  /* TERRA replaces the storage instrument with deck telemetry. Share the
+     pause row so clearing the warning never moves the panels below it. */
+  #flight-ui[data-exploration="station"] .ui-workspace:not(.ui-compact) .flight-toolbar:has(#flight-save-note:not([hidden])) {
+    .ui-panel-inner { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    :is(#flight-save, #flight-resume, #flight-quality, [data-open-graphics]) { grid-column: span 3; }
+    #flight-pause { grid-column: span 2; }
+    #flight-save-note { display: block; grid-column: span 4; align-self: center; }
+  }
+}
 .flight-toolbar #flight-pause[aria-pressed="true"] { border-color: #ffc38580; background: #624329aa; color: #ffe3c0; }
 .observatory .flight-title h2, .ui-panel:is(.flight-title,.warp-engine,.flight-surface,.walking-panel) .eyebrow { display: none; }
 .flight-title #flight-status, .flight-title #flight-system { display: block; margin-top: 4px; font-size: 12px; color: #c8dfef; }

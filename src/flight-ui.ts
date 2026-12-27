@@ -93,7 +93,7 @@ export class FlightInterface {
       "beforeend",
       `<section id="flight-ui" class="flight-ui" aria-label="飞船驾驶台" hidden>
   <div class="flight-title"><h2>VOYAGER <b>01</b></h2><span id="flight-system" class="flight-system">当前位置 · 太阳系</span><span id="flight-status">手动驾驶 · 引擎待命</span></div>
-  <div class="flight-toolbar"><button data-open-graphics>画质设置</button><button id="starship-helm" hidden>接管星舰（E）</button><button id="flight-camera" aria-pressed="false">切换外部视角 <kbd>C</kbd></button><button id="flight-assist" aria-pressed="true">驾驶辅助：开</button><button id="flight-pause" aria-pressed="false">暂停航行</button><button id="flight-save">保存航行</button><button id="flight-resume" disabled>恢复存档</button><select id="flight-quality" aria-label="航行画质"><option value="ultra">超清</option><option value="high">高清</option><option value="standard">标准</option></select></div>
+  <div class="flight-toolbar"><button data-open-graphics>画质设置</button><button id="starship-helm" hidden>接管星舰（E）</button><button id="flight-camera" aria-pressed="false">切换外部视角 <kbd>C</kbd></button><button id="flight-assist" aria-pressed="true">驾驶辅助：开</button><button id="flight-pause" aria-pressed="false">暂停航行</button><small id="flight-save-note" role="status" hidden></small><button id="flight-save" aria-describedby="flight-save-note">保存航行</button><button id="flight-resume" disabled>恢复存档</button><select id="flight-quality" aria-label="航行画质"><option value="ultra">超清</option><option value="high">高清</option><option value="standard">标准</option></select></div>
   <aside class="flight-navigation"><details id="flight-navigation" open><summary id="flight-navigation-summary" aria-label="展开或收起导航目标"><span><small id="flight-target-label">导航目标</small><b id="flight-target">地球</b></span><small id="flight-distance-summary">— km</small></summary><section class="flight-navigation-body"><p><strong id="flight-distance">—</strong><small id="flight-distance-unit"> km</small></p><small id="flight-distance-au"></small><div class="flight-navigation-actions"><button id="flight-align">对准目标</button><button id="flight-jump">跃迁 <kbd>J</kbd></button></div></section></details><button id="flight-land">自动着陆（L）</button></aside>
   <aside id="flight-propulsion" class="flight-propulsion" data-mode="space" data-band="cruise" aria-label="引擎航速"><label for="flight-engine-slider" class="flight-propulsion-reading"><strong id="flight-engine-band">巡航档</strong><span><small>目标</small> <output id="flight-target-speed">100</output><small id="flight-target-speed-unit"> km/s</small></span></label><input id="flight-engine-slider" type="range" min="0" max="500" step="0.1" value="100" aria-label="目标航速"><div id="flight-engine-bands" class="flight-engine-bands" aria-label="航速档位">${PROPULSION_BANDS.map(band => `<button type="button" data-engine-band="${band.id}" title="${band.name} · ${band.minKm.toLocaleString("zh-CN")}–${band.maxKm.toLocaleString("zh-CN")} km/s">${({ maneuver: "1–<wbr>100", cruise: "100–<wbr>1千", transfer: "1千–<wbr>1万", planetary: "1–<wbr>5万", interstellar: "5–<wbr>15万" })[band.id]}</button>`).join("")}</div><small id="flight-engine-hint">W 推进 · 空格刹车</small></aside>
   <aside class="warp-engine" id="warp-engine" data-phase="ready" aria-label="跃迁引擎"><span class="eyebrow">HYPERDRIVE / 跃迁引擎</span><strong id="warp-label">引擎就绪</strong><div class="warp-track"><i id="warp-progress"></i></div><small id="warp-hint">选择目的地，按 J 蓄能启航</small><button id="warp-cancel" hidden>中止跃迁</button></aside>
@@ -131,7 +131,7 @@ export class FlightInterface {
       if (scene.restoreFlight(saved)) {
         this.shotPreview = false;
         this.shotReturn = undefined;
-        this.allowAutoSave(true);
+        this.setSaveStatus("ready");
         this.lastAutoElapsed = saved.elapsed;
         this.landingPhase = saved.landedBody ? "landed" : "manual";
         this.warpPhase = "ready";
@@ -314,7 +314,7 @@ export class FlightInterface {
     this.pause(false);
     scene.setQuality($<HTMLSelectElement>("#flight-quality").value as RenderQuality);
     this.saved = null;
-    this.allowAutoSave(false);
+    this.setSaveStatus("loading");
     this.syncResume();
     this.changed(true, id);
     $("#flight-ui").hidden = false;
@@ -332,12 +332,12 @@ export class FlightInterface {
       if (this.generation !== version || this.autoSaveAllowed) return;
       if (!result) {
         $("#flight-storage").textContent = "未能读取存档";
-        $(".flight-save-info small").textContent = "重新进入可重试，手动保存将建立新档";
+        this.setSaveStatus("failed");
         return;
       }
       const { saved } = result;
       this.saved = saved;
-      this.allowAutoSave(!saved);
+      this.setSaveStatus(saved ? "protected" : "ready");
       this.syncResume();
     });
     return true;
@@ -611,10 +611,20 @@ export class FlightInterface {
       this.sync();
     }
   }
-  private allowAutoSave(allowed: boolean) {
-    this.autoSaveAllowed = allowed;
-    reading(".flight-save-info small", allowed ? "每 20 秒自动保存"
-      : this.saved ? "恢复旧档或手动保存后开启自动保存" : "读取存档后开启自动保存");
+  private setSaveStatus(status: "loading" | "ready" | "protected" | "failed") {
+    this.autoSaveAllowed = status === "ready";
+    reading(".flight-save-info small", {
+      loading: "读取存档后开启自动保存",
+      ready: "每 20 秒自动保存",
+      protected: "恢复旧档或手动保存后开启自动保存",
+      failed: "重新进入可重试，手动保存将建立新档",
+    }[status]);
+    // Small screens and TERRA omit the storage instrument. Keep warnings
+    // with the save buttons, clear of the camera and landing controls.
+    const note = $("#flight-save-note");
+    note.hidden = status !== "protected" && status !== "failed";
+    note.textContent = status === "protected" ? "自动保存已暂停。手动保存会覆盖旧档。"
+      : status === "failed" ? "读档失败，自动保存已暂停。重新进入可重试。" : "";
   }
   private async save(automatic: boolean) {
     const state = this.scene?.flightState();
@@ -627,7 +637,7 @@ export class FlightInterface {
       const source = await this.store.save(state);
       if (generation !== this.generation) return;
       this.saved = state;
-      this.allowAutoSave(true);
+      this.setSaveStatus("ready");
       this.lastAutoElapsed = state.elapsed;
       this.syncResume();
       $("#flight-storage").textContent =

@@ -61,11 +61,10 @@ export class FlightControls {
         ].includes(e.code)
       ) {
         e.preventDefault();
-        if (e.code === "Space") {
-          // A repeat after a pause, focus loss or boarding is not a new press.
-          if (e.repeat) return;
-          if (this.walking) this.pendingKeyJump = true;
-        }
+        // Held actions already persist in keys. A repeat must never recreate
+        // input cleared by a pause, focus loss or boarding.
+        if (e.repeat) return;
+        if (e.code === "Space" && this.walking) this.pendingKeyJump = true;
         this.keys.add(e.code);
       }
     }) as EventListener);
