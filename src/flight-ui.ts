@@ -1,5 +1,6 @@
 import type { RenderQuality } from "./earth-detail";
 import { FlightStore } from "./flight-store";
+import { fitFlightTarget, type FlightViewBounds } from "./flight-target";
 import { BOARD_DISTANCE_M } from "./walking-dynamics";
 import { publishMetric } from "./render-metrics";
 import { getBody, STAR_SYSTEMS } from "./solar-system";
@@ -74,6 +75,7 @@ export class FlightInterface {
   private aim!: HTMLElement;
   private deceleration!: HTMLElement;
   private lastTracking?: FlightTrackingStats;
+  private viewBounds?: FlightViewBounds;
   private trackedWalking = false;
   private shotReturn?: { state: FlightState; paused: boolean };
   private shotPreview = false;
@@ -148,16 +150,30 @@ export class FlightInterface {
     const landButton = $("#flight-land");
     // An approach can finish between pressing "cancel" and releasing the
     // button. Do not reinterpret that release as a fresh takeoff or descent.
-    const action = () => this.walking ? "walking" : this.landingPhase;
-    let pressedAction: ReturnType<typeof action> | undefined;
+    const action = () => `${this.generation}:${this.walking ? "walking" : this.landingPhase}`;
+    let press: { id: number; action: string } | undefined;
+    let keyAction: string | undefined;
     landButton.onpointerdown = event => {
-      if (event.isPrimary && event.button === 0) pressedAction = action();
+      // Another finger may already be holding a movement control.
+      if (event.button === 0) press = { id: event.pointerId, action: action() };
     };
-    landButton.onpointercancel = () => { pressedAction = undefined; };
+    landButton.onpointercancel = event => {
+      if (event.pointerId === press?.id) press = undefined;
+    };
+    landButton.onkeydown = event => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      // Space activates a focused native button on keyup, Enter on keydown.
+      if (event.repeat) event.preventDefault();
+      else keyAction = action();
+    };
+    landButton.onblur = () => { keyAction = undefined; };
     landButton.onclick = event => {
-      const pressed = pressedAction;
-      pressedAction = undefined;
-      if (event.detail && pressed && pressed !== action()) return;
+      const pointerId = (event as PointerEvent).pointerId;
+      if (event.detail && press && pointerId != null && pointerId !== press.id) return;
+      const expected = event.detail ? press?.action : keyAction;
+      if (event.detail) press = undefined;
+      else keyAction = undefined;
+      if (expected && expected !== action()) return;
       this.land();
     };
     $("#flight-exit").onclick = () => this.explore();
@@ -850,17 +866,24 @@ export class FlightInterface {
     }
     if (!walking) this.marker.classList.remove("return-available");
   }
+  setViewBounds(bounds: FlightViewBounds) {
+    this.viewBounds = bounds;
+    if (this.active && this.lastTracking) this.positionTarget(this.lastTracking);
+  }
+  private positionTarget(stats: FlightTrackingStats) {
+    const { width, height } = stats;
+    const position = fitFlightTarget(stats.targetX * width / 100, stats.targetY * height / 100, stats.inView,
+      this.viewBounds ?? { left: 0, top: 0, right: width, bottom: height });
+    this.marker.style.transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%)`;
+    this.markerName.style.transform = `translate3d(${position.labelX}px, ${position.labelY}px, 0) translate(-50%, -50%)`;
+  }
   private updateTracking(stats: FlightTrackingStats) {
     if (!this.active) return;
     const previous = this.lastTracking;
     const resized = previous?.width !== stats.width || previous.height !== stats.height;
     const modeChanged = this.walking !== this.trackedWalking;
     if (resized || previous.targetX !== stats.targetX || previous.targetY !== stats.targetY || previous.inView !== stats.inView) {
-      const x = stats.targetX * stats.width / 100, y = stats.targetY * stats.height / 100;
-      const markerX = stats.inView ? `${x}px` : `clamp(var(--nav-left, 0px), ${x}px, var(--nav-right, 100vw))`;
-      const markerY = stats.inView ? `${y}px` : `clamp(var(--nav-top, 0px), ${y}px, var(--nav-bottom, 100vh))`;
-      this.marker.style.transform = `translate3d(${markerX}, ${markerY}, 0) translate(-50%, -50%)`;
-      this.marker.classList.toggle("label-above", stats.targetY > 62);
+      this.positionTarget(stats);
     }
     if (previous?.angle !== stats.angle)
       this.marker.style.setProperty("--target-angle", `${stats.angle}deg`);

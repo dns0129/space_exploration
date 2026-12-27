@@ -3,6 +3,10 @@ import type { FlightInput } from "./ship-dynamics";
 export class FlightControls {
   private keys = new Set<string>();
   private touch = new Set<string>();
+  // A short jump can start and end between two simulation frames. Keep its
+  // edge for one read, separately so a cancelled touch cannot erase a key tap.
+  private pendingKeyJump = false;
+  private pendingTouchJump = false;
   private mouseX = 0;
   private mouseY = 0;
   private pointer: number | null = null;
@@ -57,6 +61,11 @@ export class FlightControls {
         ].includes(e.code)
       ) {
         e.preventDefault();
+        if (e.code === "Space") {
+          // A repeat after a pause, focus loss or boarding is not a new press.
+          if (e.repeat) return;
+          if (this.walking) this.pendingKeyJump = true;
+        }
         this.keys.add(e.code);
       }
     }) as EventListener);
@@ -118,11 +127,15 @@ export class FlightControls {
           if (document.querySelector("dialog[open]")) return;
           e.preventDefault();
           button.setPointerCapture(e.pointerId);
+          if (this.walking && action === "Space") this.pendingTouchJump = true;
           this.touch.add(action);
           button.classList.add("held");
         }) as EventListener);
-        const release = (() => {
-          this.touch.delete(action);
+        const release = ((event: PointerEvent) => {
+          // Normal pointerup also causes lostpointercapture. Only an active
+          // press lost before pointerup should discard an unsampled jump.
+          if (this.touch.delete(action) && action === "Space" && event.type !== "pointerup")
+            this.pendingTouchJump = false;
           button.classList.remove("held");
         }) as EventListener;
         on(button, "pointerup", release);
@@ -148,10 +161,11 @@ export class FlightControls {
       pitch: value("ArrowUp", "ArrowDown"),
       roll: this.walking ? 0 : value("KeyQ", "KeyE"),
       boost: has("ShiftLeft", "ShiftRight"),
-      brake: has("Space"),
+      brake: has("Space") || this.pendingKeyJump || this.pendingTouchJump,
       mouseX: this.deadzone(this.mouseX),
       mouseY: this.deadzone(this.mouseY),
     };
+    this.pendingKeyJump = this.pendingTouchJump = false;
     return input;
   }
   private deadzone(value: number) {
@@ -179,6 +193,7 @@ export class FlightControls {
       this.canvas.releasePointerCapture(pointer);
     this.keys.clear();
     this.touch.clear();
+    this.pendingKeyJump = this.pendingTouchJump = false;
     this.centerSteering();
     document
       .querySelectorAll("[data-flight-input]")

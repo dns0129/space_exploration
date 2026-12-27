@@ -1745,9 +1745,13 @@ dialog h2 {
 }
 .flight-marker span {
   position: absolute;
-  top: calc(100% + 14px);
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
+  line-height: 16px;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .flight-aim {

@@ -337,10 +337,6 @@
   font-size: 12px; padding: 3px 9px; color: #d6fdf9; border-radius: 4px;
   background: #04131dcc; border: 1px solid #9edee344; letter-spacing: .5px;
 }
-.observatory .flight-marker.label-above span { top: auto; bottom: calc(100% + 12px); }
-.observatory .flight-marker.offscreen span {
-  max-width: 112px; overflow: hidden; text-overflow: ellipsis;
-}
 .observatory .flight-marker.return-available span { color: #b8ffe1; border-color: #81edc47a; background: #092820df; }
 .observatory .flight-marker.return-available { opacity: 1; }
 .observatory .flight-marker.return-available.offscreen i { background: #9ef1c9; }

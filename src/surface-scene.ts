@@ -17,6 +17,25 @@ import { GroundScatter } from "./ground-scatter";
 import { buildTerrainJoin } from "./terrain-join";
 
 const meridians = 192, rings = 160;
+const detailAltitudeKm = 0.13, detailSpeedMps = 35;
+
+/** The outer rings can miss steep ridges by tens of metres. Keep the dense
+ * centre over the landing site before switching to the walking patch. */
+function anchorLimitM(ship: ShipDynamics, env: ShipDynamics["environment"], walking: boolean) {
+  if (walking) return 32;
+  // Guided descent is radial. Ignore centimetre-scale roundoff so the same
+  // mesh lasts through touchdown and subsequent parked frames.
+  if (ship.landingPhase === "descending" || ship.landingPhase === "landed") return 0.01;
+  if (!env.profile.solid || env.groundAltitudeKm >= 2) return 2000;
+  // A vertical dive needs the same accuracy as a hover. Only lateral speed
+  // should widen the update interval for fast, low passes.
+  const radial = ship.velocity.dot(env.outward);
+  const lateralMps = Math.sqrt(Math.max(0, ship.velocity.lengthSq() - radial * radial)) * ship.scale.metresPerUnit;
+  const far = THREE.MathUtils.smoothstep(env.groundAltitudeKm, detailAltitudeKm, 2);
+  const fast = THREE.MathUtils.smoothstep(lateralMps, detailSpeedMps, 1000);
+  return THREE.MathUtils.lerp(32, 2000, Math.max(far, fast));
+}
+
 let ringOffsets: Float64Array | undefined;
 /** A closed sphere with dense rings near the camera. Its topology is independent
  * of planet and anchor, so all recenter operations share these directions. */
@@ -220,13 +239,32 @@ export class SurfaceScene {
       this.skyMaterial.needsUpdate = true;
     }
   }
+  // These images belong to the streaming cache. A disposed Three texture still
+  // holds its source and can be uploaded again if a shader keeps sampling it.
+  private readonly onHorizonMapDispose = ({ target }: THREE.Event<"dispose", THREE.Texture>) => {
+    const { groundHorizonMap, groundHorizonCloudMap } = this.terrainUniforms;
+    this.bindHorizonMaps(groundHorizonMap.value === target ? null : groundHorizonMap.value,
+      groundHorizonCloudMap.value === target ? null : groundHorizonCloudMap.value);
+  };
+  private bindHorizonMaps(texture: THREE.Texture | null, cloudMap: THREE.Texture | null) {
+    const fields = this.terrainUniforms;
+    const ground = fields.groundHorizonMap, clouds = fields.groundHorizonCloudMap;
+    if (ground.value === texture && clouds.value === cloudMap) return;
+    // One listener per texture, even if both samplers share the same image.
+    const previous = new Set([ground.value, clouds.value]), next = new Set([texture, cloudMap]);
+    for (const map of previous) if (map && !next.has(map)) map.removeEventListener("dispose", this.onHorizonMapDispose);
+    for (const map of next) if (map && !previous.has(map)) map.addEventListener("dispose", this.onHorizonMapDispose);
+    ground.value = texture;
+    clouds.value = cloudMap;
+    if (!texture) fields.groundMapReady.value = 0;
+    if (!cloudMap) fields.groundCloudMapReady.value = 0;
+  }
   /** Reuse a resident base image at entry without streaming or updating orbital models. */
   setHorizonMap(bodyId: string, texture: THREE.Texture | null, worldToSurfaceRotation: THREE.Matrix3,
       cloudMap: THREE.Texture | null = null, worldToCloudRotation = worldToSurfaceRotation,
       mapTint = new THREE.Vector3(1, 1, 1)) {
     this.horizonMapBodyId = bodyId;
-    this.terrainUniforms.groundHorizonMap.value = texture;
-    this.terrainUniforms.groundHorizonCloudMap.value = cloudMap;
+    this.bindHorizonMaps(texture, cloudMap);
     this.terrainUniforms.groundMapRotation.value.copy(worldToSurfaceRotation);
     this.terrainUniforms.groundCloudRotation.value.copy(worldToCloudRotation);
     this.terrainUniforms.groundMapTint.value.copy(mapTint);
@@ -309,7 +347,7 @@ export class SurfaceScene {
     const surfacePoint = outward.clone().multiplyScalar(env.body.radius * scale.metresPerUnit);
     // Subtract the radial anchor in double precision BEFORE uploading Float32 vertices.
     if (!this.horizon || this.horizonBodyId !== env.body.id
-      || this.anchor.distanceTo(surfacePoint) > (walking ? 32 : 2000)) {
+      || this.anchor.distanceToSquared(surfacePoint) > anchorLimitM(ship, env, walking) ** 2) {
       this.anchor.copy(surfacePoint);
       this.rebuildHorizon(ship, env, outward);
       this.joinDirty = true;
@@ -374,11 +412,11 @@ export class SurfaceScene {
     // Cancel the moving terrain anchor, including the walker's origin shift.
     this.ambient.position.copy(outward).sub(this.group.position);
     if (env.body.id === "mann" || env.body.id === "edmunds") {
-      if (!this.scatterLevel || (!walking && env.groundAltitudeKm > 0.13)) {
+      if (!this.scatterLevel || (!walking && env.groundAltitudeKm > detailAltitudeKm)) {
         this.scatter?.hide();
       } else {
         const speed = walking ? 0 : ship.velocity.length() * scale.metresPerUnit;
-        if (!this.scatter && speed < 35) {
+        if (!this.scatter && speed < detailSpeedMps) {
           this.scatter = new GroundScatter(env.body.id, this.terrainUniforms);
           this.group.add(this.scatter.chips, this.scatter.contacts);
         }
@@ -594,6 +632,7 @@ export class SurfaceScene {
     this.patchVertexOffset.value.copy(this.collisionGround.position);
   }
   dispose() {
+    this.bindHorizonMaps(null, null);
     this.scatter?.dispose();
     this.cloudUniforms.atmosphericField.value.dispose();
     this.terrainUniforms.fieldGrain.value?.dispose();

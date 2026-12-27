@@ -17,8 +17,8 @@ test("长按中止着陆跨过触地帧时，松手不会立即起飞", async ({
     const hud = new FlightInterface(() => {}, () => {});
     Object.assign(hud, { scene, landingPhase: "descending" });
     const button = document.querySelector<HTMLButtonElement>("#flight-land")!;
-    const press = () => button.dispatchEvent(new PointerEvent("pointerdown", { isPrimary: true, pointerType: "touch" }));
-    const release = () => button.dispatchEvent(new MouseEvent("click", { detail: 1 }));
+    const press = (pointerId = 1) => button.dispatchEvent(new PointerEvent("pointerdown", { pointerId, isPrimary: pointerId === 1, pointerType: "touch" }));
+    const release = (pointerId = 1) => button.dispatchEvent(new PointerEvent("click", { pointerId, detail: 1 }));
     press();
     ship.placeOnSurface("mann", tidalLandingPoint("mann")!);
     // The physics step can precede the HUD update on this exact frame.
@@ -26,11 +26,25 @@ test("长按中止着陆跨过触地帧时，松手不会立即起飞", async ({
     Object.assign(hud, { landingPhase: ship.landingPhase });
     release();
     const afterRelease = ship.landingPhase;
+    Object.assign(hud, { landingPhase: "descending" });
+    press(2);
+    Object.assign(hud, { landingPhase: "landed" });
+    release(2);
+    const afterSecondFinger = ship.landingPhase;
+    Object.assign(hud, { landingPhase: "descending" });
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space" }));
+    Object.assign(hud, { landingPhase: "landed" });
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", repeat: true }));
+    button.click(); // Native keyboard clicks have no pointer detail.
+    const afterKeyboard = ship.landingPhase;
     press();
     release();
-    return { stale, afterRelease, afterFreshTap: ship.landingPhase };
+    return { stale, afterRelease, afterSecondFinger, afterKeyboard, afterFreshTap: ship.landingPhase };
   });
-  expect(result).toEqual({ stale: expect.stringContaining("起降状态已更新"), afterRelease: "landed", afterFreshTap: "ascending" });
+  expect(result).toEqual({
+    stale: expect.stringContaining("起降状态已更新"),
+    afterRelease: "landed", afterSecondFinger: "landed", afterKeyboard: "landed", afterFreshTap: "ascending",
+  });
 });
 
 test("跃迁准备期间离开驾驶台会取消旧指令，重新接管后可再次跃迁", async ({ page }) => {

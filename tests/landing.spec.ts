@@ -32,7 +32,7 @@ test("地表实际渲染，L 连续降落、暂停、保存恢复与起飞，桌
   await expect(page.locator("#flight-atmosphere")).toContainText("气动阻力生效");
   await expect(page.locator("#flight-land")).toBeEnabled();
   if (info.project.name === "desktop") await page.keyboard.press("l");
-  else await page.locator("#flight-land").click();
+  else await page.locator("#flight-land").tap();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "descending");
   await page.locator("#flight-pause").click();
   await expect(page.locator("#flight-status")).toHaveText("航行已暂停");

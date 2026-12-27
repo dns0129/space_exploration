@@ -198,26 +198,32 @@ const surfaceFragment = /* glsl */ `
     vec3 halfwayDirection = normalize(sunDirection + viewDirection);
     float specular = pow(max(dot(terrainNormal, halfwayDirection), 0.0), 72.0);
     float nightWeight = 1.0 - smoothstep(-0.15, 0.12, daylight);
-    vec3 localSun = transpose(mat3(vAxisX, vAxisY, vAxisZ)) * sunDirection;
-    // Intersect the light ray with the spherical 11 km cloud shell. The old
-    // tangent-plane shift stretched shadows into a smeared decal near dusk.
-    float localDay = dot(p, localSun);
-    float shellRadius = 1.0 + 11.0 / 6371.0;
-    float cloudDistance = -localDay + sqrt(localDay*localDay + shellRadius*shellRadius - 1.0);
-    vec3 shadowPoint = normalize(p + localSun * cloudDistance);
-    float shadowRadial = length(shadowPoint.xz);
-    vec2 shadowUv = vec2((shadowRadial < 1e-8 ? 0.5 : fract(atan(shadowPoint.z, -shadowPoint.x)/6.28318530718)) + cloudOffset,
-      0.5+atan(shadowPoint.y, max(shadowRadial, 1e-8))/3.14159265359);
-    vec2 cloudUv = vec2(vUv.x + cloudOffset, vUv.y);
-    float cloudCover = sampleMap(cloudMap, shadowUv, cloudSize, gx, gy, seam).r * cloudsEnabled;
+    float cloudCover = 0.0;
+    if (cloudsEnabled > 0.5) {
+      vec3 localSun = transpose(mat3(vAxisX, vAxisY, vAxisZ)) * sunDirection;
+      // Intersect the light ray with the spherical 11 km cloud shell.
+      float localDay = dot(p, localSun);
+      float shellRadius = 1.0 + 11.0 / 6371.0;
+      float cloudDistance = -localDay + sqrt(localDay*localDay + shellRadius*shellRadius - 1.0);
+      vec3 shadowPoint = normalize(p + localSun * cloudDistance);
+      float shadowRadial = length(shadowPoint.xz);
+      vec2 shadowUv = vec2((shadowRadial < 1e-8 ? 0.5 : fract(atan(shadowPoint.z, -shadowPoint.x)/6.28318530718)) + cloudOffset,
+        0.5+atan(shadowPoint.y, max(shadowRadial, 1e-8))/3.14159265359);
+      cloudCover = sampleMap(cloudMap, shadowUv, cloudSize, gx, gy, seam).r;
+    }
     vec3 color = day * (vec3(0.015) + stellarDiffuse(terrainNormal, normal, sunDirection) * 1.08 * (1.0-cloudCover*0.26));
     // Isolate the warm city lights from the blue-tinted night-map terrain.
     color += vec3(1.0, 0.65, 0.32) * pow(cityLight, 1.15) * nightWeight * 2.4 * (1.0-cloudCover*0.6);
     float fresnel = 0.02 + 0.98 * pow(1.0-max(dot(terrainNormal,viewDirection),0.0),5.0);
     color += lightTint * vec3(0.75, 0.87, 1.0) * specular * water * smoothstep(0.0, 0.15, daylight) * (0.12+fresnel*0.35) * stellarEnergy * stellarVisibility;
-    float visibleCloud = sampleMap(cloudMap, cloudUv, cloudSize, gx, gy, seam).r * cloudsEnabled;
-    color = mix(color,vec3(0.92,0.96,1.0)*(vec3(0.035)
-      + stellarDiffuse(normal,normal,sunDirection)*1.1),visibleCloud*flatClouds*0.82);
+    // Nearby clouds already have their own lit sphere. Only distant Earth
+    // needs the extra colour sample on the ground itself.
+    if (cloudsEnabled > 0.5 && flatClouds > 0.5) {
+      vec2 cloudUv = vec2(vUv.x + cloudOffset, vUv.y);
+      float visibleCloud = sampleMap(cloudMap, cloudUv, cloudSize, gx, gy, seam).r;
+      color = mix(color,vec3(0.92,0.96,1.0)*(vec3(0.035)
+        + stellarDiffuse(normal,normal,sunDirection)*1.1),visibleCloud*0.82);
+    }
     #include <logdepthbuf_fragment>
     gl_FragColor = vec4(color, 1.0);
     #include <tonemapping_fragment>

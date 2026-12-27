@@ -1,6 +1,31 @@
 import { test, expect } from "@playwright/test";
+import { fitFlightTarget } from "../src/flight-target";
 import { dragEngineSlider, earthPosition, flightFixture, holdFlightInput, hudNumber,
   launchPaused, saveFlight, seedFlight } from "./flight-propulsion-helpers";
+
+test("竖屏与横屏的返舱文字留在操控区之外，锁定框保持真实投影", () => {
+  for (const [width, height, view] of [
+    [320, 568, { left: 0, right: 320, top: 187, bottom: 340 }],
+    [568, 320, { left: 149, right: 419, top: 49, bottom: 187 }],
+    [1440, 960, { left: 275, right: 1150, top: 74, bottom: 840 }],
+  ] as const) {
+    for (const x of [width * 0.08, width / 2, width * 0.92]) {
+      for (const y of [height * 0.14, height / 2, height * 0.61, height * 0.86]) {
+        for (const inView of [true, false]) {
+          const marker = fitFlightTarget(x, y, inView, view);
+          if (inView) expect([marker.x, marker.y]).toEqual([x, y]);
+          const cx = marker.x + marker.labelX, cy = marker.y + marker.labelY;
+          // Include the largest 112 × 24 CSS caption and the arrow head.
+          expect(cx - 56).toBeGreaterThan(view.left);
+          expect(cx + 56).toBeLessThan(view.right);
+          expect(cy - 12).toBeGreaterThan(view.top);
+          expect(cy + 12).toBeLessThan(view.bottom);
+          if (!inView) expect(Math.abs(marker.labelY)).toBeGreaterThanOrEqual(33);
+        }
+      }
+    }
+  }
+});
 
 async function launch(page: any) {
   await page.goto("/#planet=earth");

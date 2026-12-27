@@ -1,4 +1,5 @@
 import "./panel-layout.css";
+import type { FlightViewBounds } from "./flight-target";
 
 type Dock = "left" | "right" | "bottom";
 type Workspace = Record<Dock, HTMLElement>;
@@ -49,7 +50,7 @@ export class PanelLayout {
   private bodies: HTMLElement;
   private settings: HTMLElement;
 
-  constructor() {
+  constructor(private onFlightBounds: (bounds: FlightViewBounds) => void) {
     this.observe = this.workspace(document.querySelector(".main")!, "observe");
     this.flight = this.workspace(document.querySelector("#flight-ui")!, "flight");
     this.bodies = this.panel(".planet-rail", "天体导航", "bodies", this.observe.left);
@@ -87,7 +88,6 @@ export class PanelLayout {
   // Read the panel boundaries only when the layout changes. In portrait
   // the two side docks sit together above the view, with touch pads below.
   private fitOverlays() {
-    const marker = document.querySelector<HTMLElement>("#flight-marker")!;
     const ui = document.querySelector<HTMLElement>("#flight-ui")!;
     const toast = document.querySelector<HTMLElement>("#toast")!;
     const observer = new ResizeObserver(() => {
@@ -110,13 +110,11 @@ export class PanelLayout {
       const base = bottom.getBoundingClientRect();
       const top = upperEdge - frame.top;
       const lower = (base.height ? base.top - frame.top : frame.height);
-      // Offscreen arrows need room for their caption as well. Reserve the
-      // arrow radius, the gap to the caption, its line box and a small gutter.
-      const inset = Math.min(9 + 14 + 24 + 5, Math.max(0, (lower - top) / 2));
-      marker.style.setProperty("--nav-left", `${(stacked ? 0 : l.right - frame.left) + 60}px`);
-      marker.style.setProperty("--nav-right", `${(stacked ? frame.width : r.left - frame.left) - 60}px`);
-      marker.style.setProperty("--nav-top", `${top + inset}px`);
-      marker.style.setProperty("--nav-bottom", `${lower - inset}px`);
+      this.onFlightBounds({
+        left: stacked ? 0 : l.right - frame.left,
+        right: stacked ? frame.width : r.left - frame.left,
+        top, bottom: lower,
+      });
     });
     for (const node of [ui, ...Object.values(this.flight), ...Object.values(this.observe)]) observer.observe(node);
   }

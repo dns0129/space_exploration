@@ -171,7 +171,7 @@ const flight = new FlightInterface(toast, (active, target) => {
   }
   updatePlacementControls();
 });
-panelLayout = new PanelLayout();
+panelLayout = new PanelLayout(bounds => flight.setViewBounds(bounds));
 new GraphicsControls(() => scene?.retryTextureQuality());
 starMap = new StarMapInterface(() => scene, id => void start(id), id => {
   starMap?.close();

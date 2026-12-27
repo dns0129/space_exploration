@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
 
-test("键盘激活按钮不会刹车，焦点转移后的按键仍能释放", async ({ page }) => {
+test.beforeEach(async ({ page }) => {
   // Exercise real DOM keyboard defaults and the production input controller
   // without loading a GPU scene; these events must work on both devices.
   await page.route("**/__flight-controls", route => route.fulfill({
     contentType: "text/html",
-    body: `<section id="flight-ui"><button id="action"><span>操作</span></button></section><input id="speed" type="range"><canvas tabindex="0"></canvas>
+    body: `<section id="flight-ui"><button id="action"><span>操作</span></button>
+      <button id="jump" data-flight-input="Space">跳跃</button></section><input id="speed" type="range"><canvas tabindex="0"></canvas>
       <script type="module">
         import { FlightControls } from "/src/flight-controls.ts";
         window.controls = new FlightControls(document.querySelector("canvas"));
@@ -17,6 +18,9 @@ test("键盘激活按钮不会刹车，焦点转移后的按键仍能释放", as
   }));
   await page.goto("/__flight-controls");
   await page.waitForFunction(() => !!(window as any).controls);
+});
+
+test("键盘激活按钮不会刹车，焦点转移后的按键仍能释放", async ({ page }) => {
   const input = () => page.evaluate(() => (window as any).controls.read());
   const button = page.locator("#action");
   await button.focus();
@@ -53,4 +57,57 @@ test("键盘激活按钮不会刹车，焦点转移后的按键仍能释放", as
   await page.locator("canvas").focus();
   await page.keyboard.press("KeyW");
   expect((await input()).throttle).toBe(0);
+});
+
+test("两帧之间短按只跳一次，取消、失焦和返舱后不重放", async ({ page }, info) => {
+  // No render loop consumes input in this fixture. Every down/up pair below
+  // finishes before the two explicit samples, even on high refresh displays.
+  const walking = (active: boolean) => page.evaluate(on => (window as any).controls.setWalking(on), active);
+  const sample = () => page.evaluate(() => {
+    const controls = (window as any).controls;
+    return [controls.read().brake, controls.read().brake];
+  });
+  const jump = page.locator("#jump");
+  const tap = () => info.project.name === "mobile" ? jump.tap() : jump.click();
+  await page.locator("canvas").focus();
+  await page.keyboard.press("Space");
+  expect(await sample()).toEqual([false, false]); // no delayed braking in flight
+  await page.keyboard.down("Space");
+  expect(await sample()).toEqual([true, true]); // hold to brake
+  await page.keyboard.up("Space");
+  await tap();
+  expect(await sample()).toEqual([false, false]);
+  await walking(true);
+  await page.locator("canvas").focus();
+  await page.keyboard.press("Space");
+  expect(await sample()).toEqual([true, false]);
+  await page.keyboard.down("Space");
+  expect(await sample()).toEqual([true, true]);
+  await page.keyboard.down("Space"); // native repeat, no additional edge
+  await page.keyboard.up("Space");
+  expect(await sample()).toEqual([false, false]);
+
+  await page.keyboard.down("Space");
+  await page.evaluate(() => (window as any).controls.clear()); // pause
+  await page.keyboard.down("Space");
+  expect(await sample()).toEqual([false, false]);
+  await page.keyboard.up("Space");
+  await page.keyboard.press("Space");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  expect(await sample()).toEqual([false, false]);
+
+  await tap();
+  expect(await sample()).toEqual([true, false]);
+  await jump.evaluate(button => button.addEventListener("pointerdown", event => {
+    button.dispatchEvent(new PointerEvent("pointercancel", { pointerId: (event as PointerEvent).pointerId }));
+  }, { once: true }));
+  await tap();
+  expect(await sample()).toEqual([false, false]);
+  await tap();
+  await walking(false);
+  expect(await sample()).toEqual([false, false]);
+  await walking(true);
+  await page.locator("#action").focus();
+  await page.keyboard.press("Space");
+  expect(await sample()).toEqual([false, false]); // native button activation
 });

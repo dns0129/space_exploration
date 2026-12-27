@@ -74,7 +74,8 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   } else {
     await expect(page.locator(".flight-touch")).toBeHidden();
   }
-  await page.locator("#flight-exit").click();
+  if (mobile) await page.locator("#flight-exit").tap();
+  else await page.locator("#flight-exit").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "walking");
   await expect(page.locator("#toast")).toContainText(mobile ? "按住「前进」" : "WASD 行走");
   await expectNoticeClear(page);
@@ -112,7 +113,8 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await guide.getByRole("button", { name: "关闭操作指南" }).click();
   await pause.click();
   await expect(page.locator("#flight-land")).toBeEnabled();
-  await page.locator("#flight-land").click();
+  if (mobile) await page.locator("#flight-land").tap();
+  else await page.locator("#flight-land").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "flight");
   await expect(page.locator("#toast")).toContainText(mobile ? "点「起飞」" : "按 L 起飞");
   await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
