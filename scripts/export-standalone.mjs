@@ -35,12 +35,10 @@ const rasterDefinitions = (() => {
 // Shared collision heights are embedded in code. Original Earth DEM images
 // remain in use; retired AI detail and the replaced panorama are omitted.
 const retiredTextures = new Set(["surface-material-atlas.jpg", "centauri-milky-way-4k.jpg"]);
-const textures = {};
-for (const file of (await readdir(join(project, "public/textures"), { recursive: true })).filter((file) => /\.(jpg|png)$/.test(file) && !retiredTextures.has(file)).sort()) {
-  const bytes = await readFile(join(project, "public/textures", file));
-  const type = file.endsWith(".png") ? "image/png" : "image/jpeg";
-  textures[file.replaceAll("\\", "/")] = `data:${type};base64,${bytes.toString("base64")}`;
-}
+const textureFiles = (await readdir(join(project, "public/textures"), { recursive: true }))
+  .map(file => file.replaceAll("\\", "/"))
+  .filter(file => /\.(jpg|png)$/.test(file) && !retiredTextures.has(file)).sort();
+const texturePrefix = "voyager-texture-";
 
 let embeddedTextureLoader = false;
 const result = await build({
@@ -64,7 +62,13 @@ const result = await build({
           throw new Error("Texture loader changed; update the export adapter.");
         embeddedTextureLoader = true;
         return {
-          code: `const inlineTextureAssets = ${JSON.stringify(textures)};\n` + code.replaceAll(location, "inlineTextureAssets[file]"),
+          // Leave the images out of Vite's JS parser. Deferred modules run
+          // after the parser has populated the inert data blocks below.
+          code: `function inlineTexture(file: string) {
+            const uri = document.getElementById("${texturePrefix}" + file)?.textContent;
+            if (!uri) throw new Error("离线贴图缺失 " + file);
+            return uri;
+          }\n` + code.replaceAll(location, "inlineTexture(file)"),
           map: null,
         };
       },
@@ -119,6 +123,21 @@ html = html.replace(
     `<link rel="icon" href="data:image/svg+xml;base64,${favicon.toString("base64")}">`,
 );
 
+// Keep large base64 runs out of both the executable module and JS string
+// concatenations with the Chinese UI. Only the requested image enters JS.
+const endBody = html.lastIndexOf("</body>");
+if (endBody < 0 || !textureFiles.length) throw new Error("Cannot embed offline texture data.");
+const parts = [Buffer.from(html.slice(0, endBody))];
+for (const file of textureFiles) {
+  if (!/^[a-zA-Z0-9_./-]+$/.test(file)) throw new Error(`Unsafe offline texture name: ${file}`);
+  const image = await readFile(join(project, "public/textures", file));
+  const mime = file.endsWith(".png") ? "image/png" : "image/jpeg";
+  parts.push(Buffer.from(`<script id="${texturePrefix}${file}" type="application/x-voyager-image">data:${mime};base64,${image.toString("base64")}</script>\n`, "ascii"));
+}
+parts.push(Buffer.from(html.slice(endBody)));
+const documentBytes = Buffer.concat(parts);
+parts.length = 0;
+
 const instructions = `远航 VOYAGER · 太阳系、半人马座 α、巴纳德星、参宿四、回声裂隙、暗渊、地表与空间站探索
 
 立即驾驶：解压后将 voyager-warp.html 拖入 Chrome 或 Edge。
@@ -168,7 +187,7 @@ const unixStart =
   '#!/usr/bin/env bash\nset -euo pipefail\ncd "$(dirname "$0")"\necho "Open http://127.0.0.1:3000/ after the server starts."\nexec node server/server.mjs --standalone\n';
 
 await mkdir(join(project, "dist-standalone"), { recursive: true });
-await writeFile(join(project, "dist-standalone", filename), html);
+await writeFile(join(project, "dist-standalone", filename), documentBytes);
 // Package the same runtime modules as the directory edition, including all
 // transitive terrain dependencies. Only the raster storage adapter differs.
 const sharedRuntime = [];
@@ -178,7 +197,7 @@ for (const file of (await readdir(join(project, "shared"))).sort()) {
     ? backendTerrainModule : await readFile(join(project, "shared", file))]);
 }
 const zip = archive([
-  [filename, html],
+  [filename, documentBytes],
   ["中文打开说明.txt", instructions],
   ["启动航行.bat", windowsStart],
   ["启动航行.sh", unixStart],
@@ -193,5 +212,5 @@ const zip = archive([
 // Keep the previously tracked downloads/ archives unchanged.
 await writeFile(join(project, "dist-standalone/voyager-warp.zip"), zip);
 console.log(
-  `Exported ${filename} (${(Buffer.byteLength(html) / 1024 / 1024).toFixed(1)} MiB) and dist-standalone/voyager-warp.zip (${(zip.length / 1024 / 1024).toFixed(1)} MiB).`,
+  `Exported ${filename} (${(documentBytes.length / 1048576).toFixed(1)} MiB, ${textureFiles.length} textures) and dist-standalone/voyager-warp.zip (${(zip.length / 1048576).toFixed(1)} MiB).`,
 );

@@ -126,8 +126,9 @@ npm run test:site   # 构建后，验证部署路径下的桌面与手机浏览�
 `tests/black-hole.spec.ts` 检查 WebGL 多方向、缩放、时间变化与资源释放。`tests/tidal-surface.spec.ts` 检查直接打开行星、着陆、徒步、读档与起飞。`scripts/verify-black-hole.mjs` 在网站和独立 HTML 中验证跨系统往返、黑洞禁止降落及行星地表操作。`server/black-hole.test.mjs` 验证跃迁、安全屏障、地表参数和存档。
 
 
-最新离线包发布在同一网站的 `downloads/voyager-warp.zip`，从首页“下载离线版”进入。`build:site` 从当前源码重新导出单文件 HTML 与 ZIP，并随 Pages 构建一起发布；`version.json` 记录该下载包的字节数、SHA-256 与同一 Git 提交。生成的大包位于忽略的 `dist-standalone/`，不提交到 Git；仓库原来的 ZIP 及前三阶段下载继续作为历史存档保留。
+最新离线包发布在同一网站的 `downloads/voyager-warp.zip`，从首页“下载离线版”进入。`build:site` 从当前源码重新导出单文件 HTML 与 ZIP，并随 Pages 构建一起发布。`version.json` 记录该下载包的字节数、SHA-256 与同一 Git 提交。生成的大包位于忽略的 `dist-standalone/`，仓库原来的 ZIP 及前三阶段下载继续作为历史存档保留。
 
+单文件版把每张贴图放在独立的 HTML 数据块中。游戏读取某个天体的贴图时才提取对应数据，启动时可省去编译大型 JavaScript 字符串的开销。导出后运行 `node scripts/verify-standalone.mjs --textures-only` 可逐张核对原始文件与全部嵌入分辨率的字节。完整检查运行 `node scripts/verify-standalone.mjs`，包括断网后浏览其他航区，以及用 `file://` 打开曼恩星、着陆、离舱、保存、重新载入和起飞。可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定支持 WebGL2 与本地文件的 Chromium。
 
 ## 实时画质与资源目录版
 

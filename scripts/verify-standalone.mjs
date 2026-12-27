@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 import { PNG } from "pngjs";
@@ -14,14 +15,35 @@ import { verifyBridgeEarthShot } from "./verify-bridge-earth.mjs";
 import { verifyStarMap } from "./verify-star-map.mjs";
 import { createServer } from "node:http";
 
-const html = await readFile(
-  new URL("../dist-standalone/voyager-warp.html", import.meta.url),
-  "utf8",
-);
+const documentPath = new URL("../dist-standalone/voyager-warp.html", import.meta.url);
+const { size } = await stat(documentPath);
+// Compare the bytes of every resolution, even maps not requested by the
+// selected device. Process one base64 line at a time outside the game.
+const textureRoot = new URL("../public/textures/", import.meta.url);
+const sources = new Set((await readdir(textureRoot, { recursive: true }))
+  .map(name => name.replaceAll("\\", "/")).filter(name => /\.(jpg|png)$/.test(name)));
+sources.delete("surface-material-atlas.jpg");
+sources.delete("centauri-milky-way-4k.jpg");
+const textureCount = sources.size;
+for await (const line of createInterface({ input: createReadStream(documentPath), crlfDelay: Infinity })) {
+  const header = /<script id="voyager-texture-([^"]+)" type="application\/x-voyager-image">data:image\/(jpeg|png);base64,/.exec(line);
+  if (!header) continue;
+  const [, file, format] = header;
+  assert(sources.delete(file), `Unexpected or duplicate embedded image: ${file}`);
+  assert.equal(format, file.endsWith(".png") ? "png" : "jpeg");
+  const encoded = line.slice(header.index + header[0].length, line.indexOf("</script>", header.index));
+  assert((await readFile(new URL(file, textureRoot))).equals(Buffer.from(encoded, "base64")), `Embedded image differs: ${file}`);
+}
+assert.deepEqual([...sources], [], "Standalone document must include every original and compact texture");
+console.log(`Verified ${textureCount} embedded textures against the source bytes.`);
+if (process.argv.includes("--textures-only")) process.exit(0);
 // Give the offline document an ordinary origin so browser local storage can be tested.
 const origin = createServer((req, res) => {
-  res.setHeader("Content-Type", "text/html");
-  res.end(html);
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": size });
+  const stream = createReadStream(documentPath);
+  stream.on("error", error => res.destroy(error));
+  res.on("close", () => stream.destroy());
+  stream.pipe(res);
 });
 await new Promise((resolve) => origin.listen(0, "127.0.0.1", resolve));
 const browser = await chromium.launch({
@@ -61,6 +83,7 @@ try {
   // Only the document request is allowed; every image, script and style is embedded.
   await page.goto(documentUrl + "#planet=earth", { waitUntil: "load", timeout: 60_000 });
   await context.setOffline(true);
+  assert.equal(await page.locator('script[type="application/x-voyager-image"]').count(), textureCount);
   await new Promise((resolve) => origin.close(resolve));
   for (const id of [
     "earth",

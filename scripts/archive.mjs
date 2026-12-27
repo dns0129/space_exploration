@@ -1,22 +1,13 @@
-import { deflateRawSync } from "node:zlib";
+import { crc32, deflateRawSync } from "node:zlib";
 
 // ZIP records keep export portable without Python or an archiver.
-function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++)
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
 export function archive(entries) {
   const files = [],
     directory = [];
   let offset = 0;
   for (const [name, content] of entries) {
     const path = Buffer.from(name);
-    const bytes = Buffer.from(content);
+    const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content);
     const compressed = deflateRawSync(bytes, { level: 9 });
     const crc = crc32(bytes);
     const header = Buffer.alloc(30);
