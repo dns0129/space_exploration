@@ -48,6 +48,7 @@ test("空间站窗外复用轨道地球、云层、夜景与大气，并保持�
     state.orbitalEarth = earth;
     state.earthDetailCount = state.scene.earthDetails.size;
     state.solarSky = state.scene.galaxySky.mesh.material.uniforms.skyMap.value;
+    state.solarRotation = state.scene.galaxySky.mesh.material.uniforms.skyRotation.value.clone();
     state.orbitalResources = [earth.surface.geometry, earth.surface.material, earth.layers.clouds,
       earth.layers.clouds.material, earth.layers.atmosphere, earth.layers.atmosphere.material,
       ...["dayMap", "nightMap", "terrainMap", "cloudMap"].map(name => earth.surface.material.uniforms[name].value)];
@@ -71,14 +72,22 @@ test("空间站窗外复用轨道地球、云层、夜景与大气，并保持�
     await scene.prepareFlightRestore(base);
     const orbit = scene.restoreFlight({ ...base,
       position: [body.position[0], body.position[1], body.position[2] - body.radius - 1100 / config.unitsKm] });
-    const proximaSky = scene.galaxySky.mesh.material.uniforms.skyMap.value === scene.backgrounds.get(body.systemId);
+    // A single panorama is shared. Each system supplies its own orientation
+    // and exposure, both of which must be restored when we return to Earth.
+    const sky = scene.galaxySky.mesh.material.uniforms;
+    const proxima = config.systems.find((system: any) => system.id === body.systemId);
+    const proximaSky = sky.skyMap.value === state.solarSky && !!state.solarSky
+      && scene.backgroundSystem === proxima.id && sky.intensity.value === proxima.backgroundIntensity
+      && !sky.skyRotation.value.equals(state.solarRotation);
     const height = terrainHeightKm(body.id, [0, 0, -1]) + LANDING_CLEARANCE_KM;
     const landed = scene.restoreFlight({ ...base, landedBody: body.id,
       position: [body.position[0], body.position[1], body.position[2] - body.radius - height / config.unitsKm] });
     const surfaceMode = scene.renderPolicy.mode;
     const restored = scene.restoreFlight(state.window);
     return { orbit, proximaSky, landed, surfaceMode, restored, stationMode: scene.renderPolicy.mode,
-      solarSkyRestored: scene.galaxySky.mesh.material.uniforms.skyMap.value === state.solarSky };
+      solarSkyRestored: scene.backgroundSystem === "solar" && sky.skyMap.value === state.solarSky
+        && sky.intensity.value === config.systems.find((system: any) => system.id === "solar").backgroundIntensity
+        && sky.skyRotation.value.equals(state.solarRotation) };
   });
   expect(fixture).toEqual({ orbit: true, proximaSky: true, landed: true, surfaceMode: "surface",
     restored: true, stationMode: "space", solarSkyRestored: true });

@@ -3,7 +3,8 @@ import { PNG } from "pngjs";
 import { terrainHeightKm, terrainMapNormal, LANDING_CLEARANCE_KM } from "../shared/surface.mjs";
 
 test("地表实际渲染，L 连续降落、暂停、保存恢复与起飞，桌面和触屏均可操作", async ({ page }, info) => {
-  test.setTimeout(180000);
+  // Two independent page loads, each including a full flight restoration.
+  test.setTimeout(2 * 180_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
@@ -56,10 +57,9 @@ test("地表实际渲染，L 连续降落、暂停、保存恢复与起飞，桌
   expect(textured, "地表应有绿色地形像素").toBeGreaterThan(500);
   expect(sky, "大气应有蓝色天空像素").toBeGreaterThan(500);
   await page.screenshot({ path: info.outputPath("earth-landed.png") });
+  await expect(page).toHaveURL(/[?&]mode=flight(?:&|#|$)/);
   await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
-  await expect(page.locator("#canvas-host")).toHaveAttribute("data-ready", "true");
-  await page.getByRole("button", { name: "自由航行", exact: true }).click();
-  await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight");
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight", { timeout: 90_000 });
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await page.locator("#flight-resume").click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "landed");

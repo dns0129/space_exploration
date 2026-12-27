@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
+import { warp } from "./warp-helpers";
 
 test("小行星带与星舰可观测、导航、跃迁和恢复", async ({ page }, info) => {
-  test.setTimeout(180000);
+  test.setTimeout(2 * 180_000); // Two ship launches plus a round trip to Ceres.
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
@@ -31,16 +32,14 @@ test("小行星带与星舰可观测、导航、跃迁和恢复", async ({ page 
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await page.locator('button[data-body="ceres"]').click();
   await expect(page.locator("#flight-target")).toHaveText("小行星带 · 谷神星");
-  await page.locator("#flight-jump").click();
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "ready", { timeout: 60000 });
+  await warp(page);
   await expect(page.locator("#flight-nearest")).toHaveText("小行星带 · 谷神星");
   await expect(page.locator("#canvas-host")).toHaveAttribute("data-asteroid-belt", "true");
   await page.locator("#flight-save").click();
   await expect(page.locator("#flight-storage")).toHaveText(/已保存/);
   await page.screenshot({ path: info.outputPath("asteroid-belt-flight.png") });
   await page.locator('button[data-body="earth-station"]').click();
-  await page.locator("#flight-jump").click();
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "ready", { timeout: 60000 });
+  await warp(page);
   await expect(page.locator("#flight-nearest")).toHaveText("地球");
   await page.locator("#flight-save").click();
   await expect(page.locator("#flight-storage")).toHaveText(/已保存/);

@@ -1,8 +1,9 @@
 import { test, expect } from "@playwright/test";
+import { warp } from "./warp-helpers";
 import { PNG } from "pngjs";
 
 test("左右跃迁直线减速抵达，星球留在前方，存档保留落点", async ({ page }, info) => {
-  test.setTimeout(150_000);
+  test.setTimeout(2 * 150_000); // Each approach starts a new flight.
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
@@ -26,9 +27,7 @@ test("左右跃迁直线减速抵达，星球留在前方，存档保留落点",
     await page.locator("#flight-quality").selectOption("standard");
     await expect(page.locator("canvas")).toHaveAttribute("data-ship-length-km","10");
     await page.locator("#flight-resume").click();
-    await page.keyboard.press("j");
-    await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "arrival", { timeout: 40_000 });
-    await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "ready", { timeout: 30_000 });
+    await warp(page, "keyboard");
     await expect(page.locator("#flight-altitude")).toHaveText("1,100 km 高度");
     await expect(page.locator("#flight-marker")).not.toHaveClass(/offscreen/);
     await page.locator("#flight-save").click();

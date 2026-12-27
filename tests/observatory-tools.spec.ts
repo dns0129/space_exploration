@@ -134,7 +134,8 @@ test("地表放置支持取消和拖动选点，切换天体会取消且非固�
 });
 
 test("飞船和人物落在所选地貌且可保存恢复，摄影隐藏驾驶和徒步界面", async ({ page }, info) => {
-  test.setTimeout(240_000);
+  // Ship placement, walking placement and a cold flight reload each start a scene.
+  test.setTimeout(3 * 150_000);
   const mobile = info.project.name === "mobile";
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -179,9 +180,10 @@ test("飞船和人物落在所选地貌且可保存恢复，摄影隐藏驾驶�
   await page.screenshot({ path: info.outputPath("mars-walking-photography.png") });
   await page.keyboard.press("KeyP");
   await expect(page.locator("#walking-panel")).toBeVisible();
+  await expect(page).toHaveURL(/[?&]mode=flight(?:&|#|$)/);
   await page.reload();
-  await expect(page.locator("#canvas-host")).toHaveAttribute("data-ready", "true");
-  await page.locator("#mode-flight").click();
+  // Reload must enter flight on its own and offer the saved walk.
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight", { timeout: 90_000 });
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await page.locator("#flight-resume").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "walking");
