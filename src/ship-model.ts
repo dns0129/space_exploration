@@ -70,7 +70,9 @@ function fuselage(parts: ShipPanels) {
   // Recessed carbon-fibre canopy sill with a curved anti-glare spine.
   parts.add(new THREE.SphereGeometry(1, 32, 12), "graphite", [0, 0.127, -0.287],
     [-0.095, 0, 0], [0.133, 0.072, 0.254]);
-  parts.add(new THREE.SphereGeometry(1, 40, 18), "visor", [0, 0.162, -0.284],
+  // End the glass inside the solid sill. The buried underside would be
+  // shaded and included in camera ray tests even when it cannot be seen.
+  parts.add(new THREE.SphereGeometry(1, 40, 12, 0, Math.PI * 2, 0, 2.05), "visor", [0, 0.162, -0.284],
     [-0.105, 0, 0], [0.114, 0.096, 0.231]);
   parts.rib([[0, 0.142, -0.515], [0, 0.215, -0.437], [0, 0.259, -0.28],
     [0, 0.252, -0.16], [0, 0.185, -0.053]], 0.005, "steel");
@@ -93,8 +95,8 @@ function fuselage(parts: ShipPanels) {
     parts.box([0.024, 0.014, 0.032], [side * 0.107, 0.126, 0.28], "cool", [0.08, 0, -side * 0.3]);
   }
   parts.box([0.139, 0.034, 0.356], [0, 0.137, 0.174], "graphite", [0.102, 0, 0]);
-  for (let i = 0; i < 9; i++)
-    parts.box([0.116, 0.015, 0.021], [0, 0.173 - i * 0.0035, 0.039 + i * 0.034], "steel", [0.35, 0, 0]);
+  for (let i = 0; i < 6; i++)
+    parts.box([0.116, 0.007, 0.018], [0, 0.17 - i * 0.0055, 0.04 + i * 0.054], "steel", [0.16, 0, 0]);
   parts.box([0.039, 0.02, 0.413], [0, 0.166, 0.16], "ivory", [0.104, 0, 0]);
   parts.box([0.016, 0.005, 0.23], [0, 0.181, 0.131], "rescue", [0.104, 0, 0]);
   parts.box([0.09, 0.035, 0.081], [0, 0.113, 0.382], "rescue", [0.14, 0, 0]);
@@ -123,9 +125,11 @@ function wing(parts: ShipPanels, side: number) {
   parts.box([0.08, 0.013, 0.026], [side * 0.28, -0.013, 0.291], "cool");
   // The graphite radiator bed sits in the wing root, below parallel metal fins.
   parts.box([0.145, 0.018, 0.222], [side * 0.302, 0.024, 0.108], "graphite");
-  for (let vent = 0; vent < 8; vent++) {
-    parts.box([0.12, 0.012, 0.012], [side * 0.302, 0.036, 0.022 + vent * 0.024], "steel", [0.35, 0, 0]);
-  }
+  // A shallow fin angle leaves air gaps legible from the low aft camera.
+  for (let vent = 0; vent < 5; vent++)
+    parts.box([0.112, 0.005, 0.016], [side * 0.302, 0.036, 0.017 + vent * 0.045], "steel", [0.11, 0, 0]);
+  for (const edge of [-1, 1])
+    parts.box([0.01, 0.009, 0.215], [side * 0.302 + edge * 0.065, 0.036, 0.108], "frame");
   for (const [x, z] of [[0.23, -0.15], [0.35, -0.109], [0.611, 0.045], [0.866, 0.153], [0.818, 0.318]]) {
     parts.add(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 6), "frame", [side * x, x < 0.46 ? 0.024 : z > 0.3 ? 0.013 : 0.015, z]);
   }
@@ -144,7 +148,7 @@ function drive(parts: ShipPanels, side: number) {
     parts.box([0.009, 0.047, 0.012], [x + Math.sin(a) * 0.044, y + Math.cos(a) * 0.044, -0.142],
       "steel", [0, 0, -a + 0.38]);
   }
-  parts.add(new THREE.SphereGeometry(1, 12, 8), "brass", [x, y, -0.149], [0, 0, 0], [0.023, 0.023, 0.025]);
+  parts.add(new THREE.SphereGeometry(1, 10, 6), "brass", [x, y, -0.149], [0, 0, 0], [0.023, 0.023, 0.025]);
   parts.sleeve(center, [[0.09, -0.164], [0.099, -0.14], [0.104, -0.08]], "rescue");
   parts.sleeve(center, [[0.104, -0.072], [0.108, -0.06], [0.112, 0.055], [0.109, 0.069]], "ivory");
   parts.sleeve(center, [[0.109, 0.079], [0.114, 0.088], [0.118, 0.315], [0.11, 0.326]], "frost");
@@ -160,7 +164,7 @@ function drive(parts: ShipPanels, side: number) {
   parts.sleeve(center, [[0.104, 0.404], [0.113, 0.443], [0.106, 0.561],
     [0.095, 0.568], [0.076, 0.519], [0.05, 0.506]], "graphite");
   parts.ring(0.107, 0.008, [x, y, 0.463], "brass");
-  parts.ring(0.104, 0.009, [x, y, 0.568], "steel");
+  parts.ring(0.104, 0.009, [x, y, 0.568], "steel", 5);
   // The emissive throat lives in the exhaust pass. With the engines shut
   // down the aperture, igniter and heat-stained inner lip remain visible.
   parts.ring(0.082, 0.005, [x, y, 0.54], "brass");
@@ -192,19 +196,32 @@ function drive(parts: ShipPanels, side: number) {
 function landingGear(parts: ShipPanels) {
   const gear = new THREE.Group();
   gear.name = "Hydraulic landing gear";
+  const up = new THREE.Vector3(0, 1, 0);
+  const pad = [[-0.044, -0.077], [0.044, -0.077], [0.059, -0.062], [0.059, 0.062],
+    [0.044, 0.077], [-0.044, 0.077], [-0.059, 0.062], [-0.059, -0.062]];
   for (const [x, z] of [[-0.42, 0.15], [0.42, 0.15], [0, -0.4]]) {
     parts.box([0.079, 0.109, 0.094], [x, -0.1, z], "frame");
-    parts.add(new THREE.CylinderGeometry(0.029, 0.032, 0.105, 12), "steel", [x, -0.19, z]);
-    parts.add(new THREE.CylinderGeometry(0.019, 0.019, 0.149, 12), "brass", [x, -0.294, z]);
+    parts.add(new THREE.CylinderGeometry(0.029, 0.032, 0.105, 12, 1, true), "steel", [x, -0.19, z]);
+    parts.add(new THREE.CylinderGeometry(0.019, 0.019, 0.149, 12, 1, true), "brass", [x, -0.294, z]);
     parts.add(new THREE.CylinderGeometry(0.037, 0.033, 0.028, 12), "rescue", [x, -0.234, z]);
     parts.add(new THREE.CylinderGeometry(0.03, 0.036, 0.037, 12), "frame", [x, -0.35, z]);
     for (const side of [-1, 1]) {
-      parts.add(new THREE.CylinderGeometry(0.01, 0.01, 0.227, 8), "steel", [x, -0.235, z + side * 0.058],
-        [side * 0.31, 0, 0]);
-      parts.box([0.045, 0.058, 0.038], [x, -0.118, z + side * 0.087], "graphite");
-      parts.box([0.113, 0.013, 0.017], [x, -0.376, z + side * 0.072], "amber");
+      // Splay the stays across both axes, from the lower collar to separate
+      // airframe mounts. Each sleeve overlaps its piston at the centre.
+      const lower = new THREE.Vector3(x + side * 0.016, -0.341, z + side * 0.012);
+      const mount = new THREE.Vector3(x + side * 0.076, -0.094, z + side * 0.071);
+      const axis = mount.clone().sub(lower);
+      const length = axis.length();
+      const angle = new THREE.Quaternion().setFromUnitVectors(up, axis.normalize());
+      parts.add(new THREE.CylinderGeometry(0.009, 0.009, length * 0.57, 8, 1, true).applyQuaternion(angle),
+        "steel", lower.clone().lerp(mount, 0.285).toArray());
+      parts.add(new THREE.CylinderGeometry(0.015, 0.013, length * 0.45, 8).applyQuaternion(angle),
+        "frame", lower.clone().lerp(mount, 0.775).toArray());
+      parts.box([0.044, 0.078, 0.042], [mount.x, -0.073, mount.z], "graphite");
+      parts.box([0.087, 0.013, 0.013], [x, -0.376, z + side * 0.075], "amber");
+      parts.box([0.029, 0.014, 0.014], [x, -0.376, z + side * 0.076], "seal");
     }
-    parts.box([0.118, 0.027, 0.154], [x, -0.38, z], "steel");
+    parts.panel(pad, "steel", 0.023, [x, -0.368, z], [Math.PI / 2, 0, 0], 0.002);
     parts.box([0.103, 0.01, 0.142], [x, -0.398, z], "graphite");
   }
   parts.flush(gear);
@@ -233,7 +250,30 @@ function buildHull() {
 
 export function createShip() {
   const hull = buildHull();
-  const { exhaust, updateEngines } = createExhaust();
+  const { exhaust, updateEngines: updatePlume } = createExhaust();
+  // A single vertex uniform also reaches the parked material clone. Use the
+  // lamp positions to select the circuit without another pass or vertex buffer.
+  const levels = new THREE.Vector3(0.4, 0.35, 0.6);
+  for (const mesh of hull.group.children) {
+    if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshBasicMaterial)) continue;
+    mesh.material.onBeforeCompile = shader => {
+      shader.uniforms.signalLevels = { value: levels };
+      shader.vertexShader = "uniform vec3 signalLevels;\n" + shader.vertexShader.replace("#include <color_vertex>",
+        /* glsl */ `#include <color_vertex>
+          // Aft white strobes, approach lamps and injector indicators.
+          // Port red and starboard green remain steady for orientation.
+          if (abs(position.x) > 0.8 && position.z > 0.36) vColor.rgb *= signalLevels.x;
+          else if (position.z < -0.58 || (position.y < 0.0 && position.z < 0.34)) vColor.rgb *= signalLevels.y;
+          else if (position.z > 0.54) vColor.rgb *= signalLevels.z;
+        `);
+    };
+  }
+  const updateEngines = (elapsed: number) => {
+    updatePlume(elapsed);
+    const pulse = Math.max(0, 1 - Math.abs(elapsed % 1.8 - 0.16) / 0.16);
+    levels.set(exhaust.visible ? 0.23 + pulse * pulse * (3 - 2 * pulse) : 0.44,
+      hull.gear.visible ? 1 : 0.35, exhaust.visible ? Math.min(1, 0.5 + exhaust.scale.z * 0.23) : 0.18);
+  };
   hull.group.add(exhaust);
   return { ...hull, exhaust, updateEngines };
 }

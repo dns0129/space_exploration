@@ -9,6 +9,8 @@ type Finish = "ceramic" | "alloy" | "glass" | "lamp";
 const palette = {
   pearl: ["ceramic", 0xe0e7e6],
   frost: ["ceramic", 0xb1c5cf],
+  canvas: ["ceramic", 0xd4d9d3],
+  webbing: ["ceramic", 0x7893a6],
   ivory: ["ceramic", 0xfff4da],
   rescue: ["ceramic", 0xf57524],
   amber: ["ceramic", 0xffac3c],
@@ -73,7 +75,7 @@ function makeFinish(type: Finish) {
   return material;
 }
 
-type Part = { geometry: THREE.BufferGeometry; color: THREE.Color };
+type Part = { geometry: THREE.BufferGeometry; color: THREE.Color; shade?: (vertex: number) => number };
 const origin: Point = [0, 0, 0];
 const unit: Point = [1, 1, 1];
 
@@ -85,7 +87,8 @@ export class ShipPanels {
   private readonly position = new THREE.Vector3();
   private readonly scale = new THREE.Vector3();
 
-  add(geometry: THREE.BufferGeometry, paint: Paint, at: Point = origin, rotation: Point = origin, scale: Point = unit) {
+  add(geometry: THREE.BufferGeometry, paint: Paint, at: Point = origin, rotation: Point = origin,
+      scale: Point = unit, shade?: (vertex: number) => number) {
     if (at !== origin || rotation !== origin || scale !== unit) {
       this.quaternion.setFromEuler(new THREE.Euler(...rotation));
       geometry.applyMatrix4(this.matrix.compose(this.position.set(...at), this.quaternion, this.scale.set(...scale)));
@@ -93,15 +96,15 @@ export class ShipPanels {
     const type = palette[paint][0];
     let batch = this.batches.get(type);
     if (!batch) this.batches.set(type, batch = []);
-    batch.push({ geometry, color: inks.get(paint)! });
+    batch.push({ geometry, color: inks.get(paint)!, shade });
   }
 
   box(size: Point, position: Point, paint: Paint, rotation: Point = origin) {
     this.add(new THREE.BoxGeometry(...size), paint, position, rotation);
   }
 
-  ring(radius: number, thickness: number, position: Point, paint: Paint) {
-    this.add(new THREE.TorusGeometry(radius, thickness, 5, 32), paint, position);
+  ring(radius: number, thickness: number, position: Point, paint: Paint, sides = 4) {
+    this.add(new THREE.TorusGeometry(radius, thickness, sides, 32), paint, position);
   }
 
   /** Radii and offsets from the engine axis, ordered front to back. */
@@ -127,7 +130,23 @@ export class ShipPanels {
     for (const [type, parts] of this.batches) {
       let material = this.finishes.get(type);
       if (!material) this.finishes.set(type, material = makeFinish(type));
-      const mesh = new THREE.Mesh(mergeHullParts(parts), material);
+      const geometry = mergeHullParts(parts);
+      // Bake seam occlusion into the existing RGB bytes, with no extra GPU
+      // attributes or fragment cost. The merge preserves input vertex order.
+      if (parts.some(part => part.shade)) {
+        const colors = geometry.attributes.color.array;
+        let base = 0;
+        for (const part of parts) {
+          const count = part.geometry.attributes.position.count;
+          if (part.shade) for (let i = 0; i < count; i++) {
+            const light = part.shade(i);
+            const offset = (base + i) * 3;
+            for (let c = offset; c < offset + 3; c++) colors[c] = Math.round(colors[c] * light);
+          }
+          base += count;
+        }
+      }
+      const mesh = new THREE.Mesh(geometry, material);
       mesh.name = `${group.name} · ${type}`;
       group.add(mesh);
     }
