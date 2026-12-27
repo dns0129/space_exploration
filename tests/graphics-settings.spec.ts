@@ -109,6 +109,14 @@ test('首屏只读取当前地形，普通航行不加载 Rapier，画质设置�
   const canvas = page.locator('#canvas-host canvas');
   await page.getByRole('button', { name: '画质设置', exact: true }).first().click();
   await expect(page.locator('#graphics-dialog')).toBeVisible();
+  const checkReadout = async () => {
+    await expect(page.locator('#graphics-readout')).toBeVisible();
+    await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) =>
+      document.querySelector('#graphics-size')!.textContent === `${node.width} × ${node.height}`
+        && document.querySelector('#graphics-memory')!.textContent ===
+          `${node.dataset.textureMemoryMiB} / ${node.dataset.textureBudgetMiB} MiB`)).toBe(true);
+  };
+  await checkReadout();
   await expect(page.getByLabel('垂直同步', { exact: true })).toBeDisabled();
   await expect(page.locator('#graphics-adaptive')).not.toBeChecked();
   await expect(page.locator('#graphics-renderScale')).toHaveValue('80');
@@ -116,6 +124,9 @@ test('首屏只读取当前地形，普通航行不加载 Rapier，画质设置�
   await expect(canvas).toHaveAttribute('data-texture-loading', 'false');
   await expect(canvas).toHaveAttribute('data-earth-maps', '2k');
   await expect(canvas).toHaveAttribute('data-antialias', '0');
+  await checkReadout();
+  await page.locator('#graphics-preset').selectOption('custom');
+  await expect(page.locator('#graphics-preset')).toHaveValue('custom');
   await page.locator('#graphics-maxFps').selectOption('30');
   await page.locator('#graphics-shadows').selectOption('off');
   await page.locator('#graphics-reflections').selectOption('off');
@@ -124,6 +135,7 @@ test('首屏只读取当前地形，普通航行不加载 Rapier，画质设置�
   await expect(canvas).toHaveAttribute('data-max-fps', '30');
   await expect(canvas).toHaveAttribute('data-shadows-enabled', 'false');
   await expect(canvas).toHaveAttribute('data-reflections', '0');
+  await checkReadout();
   await expect(page.locator('#graphics-preset')).toHaveValue('custom');
   await page.screenshot({ path: `test-results/graphics/settings-${info.project.name}.png` });
   // Keep the software test driver responsive during the following navigation.

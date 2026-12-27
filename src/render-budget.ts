@@ -1,3 +1,6 @@
+import { maximumEffectLevel } from "./lighting-quality.ts";
+import type { EffectSettings } from "./lighting-quality.ts";
+
 /** Adaptive resolution with a sharpness floor and steady recovery, targeting a 60 Hz frame budget. */
 export class RenderBudget {
   ratio = 1;
@@ -9,16 +12,17 @@ export class RenderBudget {
   private healthySeconds = 0;
   private slowFrames = 0;
   private severeFrames = 0;
+  private recentStall = 0;
   private sampledFrames = 0;
   private minimumRatio = 0.5;
   private holdSeconds = 0;
   private targetMs = 16.7;
   private adaptive = false;
   configure(quality: boolean | "standard" | "high" | "ultra", deviceRatio: number, width: number, height: number, minimumRatio = 0.5,
-    options?: { renderScale: number; maxFps: number; adaptive: boolean; preset: string }) {
-    this.maximumEffectLevel = quality === "standard" || quality === false ? 0 : quality === "ultra" ? 2 : 1;
+    options?: EffectSettings & { renderScale: number; maxFps: number; adaptive: boolean }, compact = false) {
+    const base = typeof quality === "boolean" ? quality ? "high" : "standard" : quality;
+    this.maximumEffectLevel = maximumEffectLevel(base, compact, options);
     this.effectLevel = this.maximumEffectLevel;
-    if (options?.preset === 'custom') this.effectLevel = this.maximumEffectLevel = 2;
     this.adaptive = options?.adaptive ?? false;
     this.targetMs = 1000 / Math.min(options?.maxFps || 60, 60);
     this.minimumRatio = minimumRatio;
@@ -28,55 +32,67 @@ export class RenderBudget {
       Math.sqrt(pixelLimit / Math.max(1, width * height)));
     this.ceiling *= options?.renderScale ?? 1;
     this.ratio = this.ceiling;
+    this.resetSamples();
+  }
+  private resetSamples() {
     this.averageMs = this.targetMs;
     this.windowSeconds = -1.5;
     this.healthySeconds = 0;
-    this.slowFrames = this.sampledFrames = this.severeFrames = 0;
+    this.holdSeconds = 0;
+    this.slowFrames = this.sampledFrames = this.severeFrames = this.recentStall = 0;
   }
-  /** A still image needs no frame budget: return to full sharpness. Returns true if the ratio changed. */
+  /** A still image needs no frame budget. Never join stalls across a pause or photograph. */
   rest() {
+    this.resetSamples();
     if (this.ratio >= this.ceiling && this.effectLevel === this.maximumEffectLevel) return false;
     this.ratio = this.ceiling;
     this.effectLevel = this.maximumEffectLevel;
-    this.windowSeconds = -1.5;
-    this.healthySeconds = this.slowFrames = this.sampledFrames = this.severeFrames = 0;
-    this.averageMs = this.targetMs;
     return true;
   }
   /** Ignore frames briefly, e.g. while a large texture uploads, so one stall doesn't blur the view. */
   hold(seconds: number) {
     this.holdSeconds = Math.max(this.holdSeconds, seconds);
-    this.severeFrames = 0;
+    this.severeFrames = this.recentStall = 0;
   }
   sample(seconds: number) {
-    if (!this.adaptive) return false;
-    if (seconds <= 0 || seconds > 1) return false;
+    if (!this.adaptive || !Number.isFinite(seconds) || seconds <= 0) return false;
     if (this.holdSeconds > 0) {
       this.holdSeconds -= seconds;
       return false;
     }
-    this.averageMs += (seconds * 1000 - this.averageMs) * (1 - Math.exp(-seconds * 2));
+    seconds = Math.min(seconds, 1);
+    const ms = seconds * 1000;
     this.sampledFrames++;
-    if (seconds * 1000 > this.targetMs * 1.44) this.slowFrames++;
-    this.severeFrames = seconds * 1000 >= Math.max(80, this.targetMs * 4) ? this.severeFrames + 1 : 0;
-    this.windowSeconds += seconds;
-    // A saturated software renderer may finish only a handful of frames
-    // per second. React to three sustained stalls without letting one
-    // shader compile or an isolated upload trigger a large resolution cut.
+    if (ms > this.targetMs * 1.44) this.slowFrames++;
+    this.severeFrames = ms >= Math.max(80, this.targetMs * 4) ? this.severeFrames + 1 : 0;
+    // Software rendering uses a sub-0.5 floor. Two half-second stalls in
+    // three frames are enough, even if the browser delivered a quick RAF
+    // between them while previously submitted GPU work was still pending.
+    const stalled = this.minimumRatio < 0.5 && ms >= 500 && this.recentStall > 0;
+    this.recentStall = ms >= 500 ? 2 : Math.max(0, this.recentStall - 1);
     const severe = this.severeFrames >= 3;
-    if (this.windowSeconds < 1 && !severe) return false;
+    // Count isolated spikes as misses, but don't let one long frame consume
+    // the entire window, poison the moving average or reset the severe streak.
+    this.windowSeconds += Math.min(seconds, 0.25);
+    if (this.severeFrames && !severe && !stalled) return false;
+    this.averageMs += (ms - this.averageMs) * (1 - Math.exp(-seconds * 2));
+    if (this.windowSeconds < 1 && !severe && !stalled) return false;
     this.windowSeconds = 0;
     const missedFraction = this.slowFrames / this.sampledFrames;
     this.slowFrames = this.sampledFrames = 0;
     const previous = this.ratio;
     const previousEffect = this.effectLevel;
-    if (this.averageMs > this.targetMs * 1.14 || missedFraction > 0.045) {
-      if (this.effectLevel > 0) this.effectLevel--;
+    if (stalled || severe || this.averageMs > this.targetMs * 1.14 || missedFraction > 0.045) {
+      if (this.effectLevel > 0 && !stalled) this.effectLevel--;
       else {
-        const scale = severe ? Math.max(0.52, Math.min(0.82, Math.sqrt(this.targetMs / this.averageMs) * 1.2)) : 0.82;
+        this.effectLevel = 0;
+        // Pixel work scales with the square of the drawing-buffer ratio.
+        const scale = stalled ? Math.sqrt(this.targetMs / ms) * 1.3
+          : severe ? Math.max(0.52, Math.min(0.82, Math.sqrt(this.targetMs / this.averageMs) * 1.2)) : 0.82;
         this.ratio = Math.max(Math.min(this.minimumRatio, this.ceiling), this.ratio * scale);
       }
-      this.severeFrames = 0;
+      if (severe || stalled) this.averageMs = this.targetMs;
+      this.severeFrames = this.recentStall = 0;
       this.healthySeconds = 0;
     } else if (this.averageMs < this.targetMs * 1.032 && missedFraction <= 0.02) {
       // Recover sharpness steadily once frames are healthy again.
