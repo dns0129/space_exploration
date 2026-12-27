@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { WalkingDynamics } from "./walking-dynamics";
 
 export const MAX_FOOTFALLS = 10;
+export const BOOT_RADIUS_SQ = 0.075, RIPPLE_RADIUS_SQ = 13;
 // The suit's hips alternate every half cycle. Space the impressions by
 // distance, so the same walk is drawn at high frame rates and on slow devices.
 const strideM = Math.PI / 2.3;
@@ -12,6 +13,7 @@ const strideM = Math.PI / 2.3;
 export class GroundTracks {
   readonly uniforms = {
     trailCount: { value: 0 },
+    trailBounds: { value: new THREE.Vector4() },
     trailFeet: { value: Array.from({ length: MAX_FOOTFALLS }, () => new THREE.Vector4()) },
     trailAges: { value: new Float32Array(MAX_FOOTFALLS) },
   };
@@ -41,8 +43,9 @@ export class GroundTracks {
 
   update(walker: WalkingDynamics | undefined, time: number, anchor: THREE.Vector3,
     east: THREE.Vector3, north: THREE.Vector3) {
-    const { trailFeet, trailAges, trailCount } = this.uniforms;
+    const { trailFeet, trailAges, trailCount, trailBounds } = this.uniforms;
     trailCount.value = 0;
+    const bounds = trailBounds.value.set(0, 0, 0, 0);
     if (!walker?.active) {
       this.body = null;
       return;
@@ -85,8 +88,17 @@ export class GroundTracks {
       const age = time - this.marks[i + 4];
       if (age >= (water ? 2.4 : 32)) break;
       const n = trailCount.value++;
-      trailFeet.value[n].set(this.marks[i] - ox, this.marks[i + 1] - oy, this.marks[i + 2], this.marks[i + 3]);
+      const u = this.marks[i] - ox, v = this.marks[i + 1] - oy;
+      trailFeet.value[n].set(u, v, this.marks[i + 2], this.marks[i + 3]);
       trailAges.value[n] = age;
+      if (n === 0) bounds.set(u, v, u, v);
+      else bounds.set(Math.min(bounds.x, u), Math.min(bounds.y, v), Math.max(bounds.z, u), Math.max(bounds.w, v));
+    }
+    if (trailCount.value) {
+      // Include each whole contact, plus a centimetre for float rounding.
+      // Rebuild from the same relative coordinates on every anchor shift.
+      const margin = Math.sqrt(water ? RIPPLE_RADIUS_SQ : BOOT_RADIUS_SQ) + 0.01;
+      bounds.set(bounds.x - margin, bounds.y - margin, bounds.z + margin, bounds.w + margin);
     }
   }
 }

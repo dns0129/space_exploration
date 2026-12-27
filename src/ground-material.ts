@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { MAX_FOOTFALLS } from "./ground-tracks.ts";
+import { BOOT_RADIUS_SQ, MAX_FOOTFALLS, RIPPLE_RADIUS_SQ } from "./ground-tracks.ts";
 
 /**
  * One small, seamless material sampler shared by the globe and the exact
@@ -111,6 +111,7 @@ export const groundGrainUniforms = /* glsl */ `
   #if GROUND_KIND > 0
     uniform vec2 fieldRegionOffset;
     uniform int trailCount;
+    uniform vec4 trailBounds;
     uniform vec4 trailFeet[${MAX_FOOTFALLS}];
     uniform float trailAges[${MAX_FOOTFALLS}];
   #endif
@@ -192,7 +193,8 @@ export const groundGrainColour = /* glsl */ `
     #if GROUND_KIND > 0
       // Short contact history evaluated only at walking distances. The
       // shader touches neither the height field nor the Rapier triangles.
-      if (trailCount > 0 && groundDistance < 25.0) {
+      if (trailCount > 0 && groundDistance < 25.0
+        && all(greaterThanEqual(fieldPoint, trailBounds.xy)) && all(lessThanEqual(fieldPoint, trailBounds.zw))) {
         float nearby = 1.0 - smoothstep(13.0, 25.0, groundDistance);
         for (int i = 0; i < ${MAX_FOOTFALLS}; ++i) {
           if (i >= trailCount) break;
@@ -201,7 +203,7 @@ export const groundGrainColour = /* glsl */ `
           vec2 d = fieldPoint - foot.xy;
           #if GROUND_KIND == 1
             float distanceSq = dot(d,d);
-            if (distanceSq > 13.0) continue;
+            if (distanceSq > ${RIPPLE_RADIUS_SQ.toFixed(1)}) continue;
             float radius = sqrt(distanceSq);
             float phase = radius - (0.11 + age * 1.35) + (swell.b-0.5)*0.10;
             float pulse = (1.0-smoothstep(0.02,0.25,abs(phase)))
@@ -212,7 +214,7 @@ export const groundGrainColour = /* glsl */ `
             crest = max(crest,foam);
             diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.7,0.91,0.95),foam*0.53);
           #else
-            if (dot(d,d)>0.075) continue;
+            if (dot(d,d) > ${BOOT_RADIUS_SQ}) continue;
             // Rounded toe, narrower heel and staggered sole grooves.
             vec2 right = vec2(foot.w,-foot.z);
             vec2 sole = vec2(dot(right,d),dot(foot.zw,d));
