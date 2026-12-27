@@ -1253,7 +1253,8 @@ export class SolarScene {
   };
 
   private configureRenderBudget() {
-    this.renderBudget.configure(this.quality, window.devicePixelRatio, this.flightWidth, this.flightHeight, this.minimumRenderRatio, this.graphics);
+    this.renderBudget.configure(this.quality, window.devicePixelRatio, this.flightWidth, this.flightHeight,
+      this.minimumRenderRatio, this.graphics, this.compactTextures);
     this.applyRenderBudget();
   }
   private applyRenderBudget() {
@@ -1416,6 +1417,7 @@ export class SolarScene {
       this.shipSun.position.copy(this.flightSun.position).normalize().multiplyScalar(10);
       this.shipSun.intensity = 2.8 * this.flightLight.illumination * (this.stellarSamples[0]?.energy ?? 0);
       const secondary = this.stellarSamples[1];
+      this.secondaryShipSun.visible = !!secondary;
       this.secondaryShipSun.position.copy(secondary?.direction ?? this.shipSun.position).normalize().multiplyScalar(10);
       this.secondaryShipSun.color.copy(secondary?.color ?? this.shipSun.color);
       this.secondaryShipSun.intensity = 2.8 * (secondary?.energy ?? 0) * (secondary?.visibility ?? 0);
@@ -1476,10 +1478,14 @@ export class SolarScene {
     // Keep astronomical distances in universe units, then let metre-scale
     // terrain and the atmospheric overlay occlude the distant sky.
     this.skyFrame.render(this.renderer, this.surfaceCelestialScene, this.camera, this.surfaceGalaxySky);
+    const autoClear = this.renderer.autoClear;
     this.renderer.autoClear = false;
-    this.renderer.clearDepth();
-    this.renderer.render(this.surfaceWorldScene, this.localRenderCamera);
-    this.renderer.autoClear = true;
+    try {
+      this.renderer.clearDepth();
+      this.surfaceScene.renderLocal(this.renderer, this.surfaceWorldScene, this.localRenderCamera);
+    } finally {
+      this.renderer.autoClear = autoClear;
+    }
   }
 
   setPhotoMode(active: boolean) {
@@ -1768,6 +1774,7 @@ export class SolarScene {
     this.stationInterior?.leave();
     this.explorerView.group.visible = false;
     this.flightFrameDirty = true;
+    this.surfaceScene.releaseLocalDraw();
     this.renderPolicy.reset();
     this.resumeSpaceWork();
     publishMetric(this.renderer.domElement, "renderMode", "observation");
@@ -2021,6 +2028,7 @@ export class SolarScene {
   private getStationInterior() {
     if (!this.stationInterior) this.stationInterior = new StationInterior(this.renderer);
     // Restoring a station checkpoint can follow a planetary surface visit.
+    this.surfaceScene.releaseLocalDraw();
     this.renderPolicy.reset();
     const config = this.dynamics!.config;
     this.stationSpaceOrigin.fromArray(config.bodies.find(body => body.id === "earth-station")!.position);
@@ -2282,7 +2290,10 @@ export class SolarScene {
       const scene = mode === "surface" ? this.surfaceWorldScene : this.spaceScene;
       scene.add(this.surfaceScene.sky, this.flightLight.mesh);
       (mode === "surface" ? this.surfaceCelestialScene : this.spaceScene).add(this.flightSun);
-      if (mode === "space") this.resumeSpaceWork();
+      if (mode === "space") {
+        this.surfaceScene.releaseLocalDraw();
+        this.resumeSpaceWork();
+      }
     }
     publishMetric(this.renderer.domElement, "renderMode", mode);
     publishMetric(this.renderer.domElement, "spaceWorkActive", String(mode === "space"));
@@ -2414,7 +2425,8 @@ export class SolarScene {
     this.renderer.domElement.setAttribute("aria-label", this.walking
       ? "地表探索：WASD 行走，Shift 奔跑，空格跳跃，方向键或拖动看向，E 返回飞船"
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
-    if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun, this.walking ? this.walker : undefined, environment, this.stellarSamples);
+    if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
+      this.walking ? this.walker : undefined, environment, this.stellarSamples, parked);
     else this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples);
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);
@@ -2667,6 +2679,7 @@ export class SolarScene {
 
   private readonly contextLost = (event: Event) => {
     event.preventDefault();
+    this.surfaceScene.releaseLocalDraw();
     this.photoCapture?.reject(new Error("图形上下文已中断，照片未能生成"));
     this.photoCapture = undefined;
     this.onError(

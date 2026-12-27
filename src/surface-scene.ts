@@ -14,10 +14,13 @@ import { createGroundGrain, groundAerialLight, groundFallbackShade, groundGrainC
 import type { LightingQuality } from "./lighting-quality";
 import { GroundTracks } from "./ground-tracks";
 import { GroundScatter } from "./ground-scatter";
+import { GroundShadow } from "./ground-shadow";
+import { VisibleGround } from "./visible-ground";
 import { buildTerrainJoin } from "./terrain-join";
 
 const meridians = 192, rings = 160;
 const detailAltitudeKm = 0.13, detailSpeedMps = 35;
+const grainLimitKm = 14;
 
 /** The outer rings can miss steep ridges by tens of metres. Keep the dense
  * centre over the landing site before switching to the walking patch. */
@@ -81,6 +84,8 @@ export class SurfaceScene {
   readonly sky: THREE.Mesh;
   spaceVisibility = 1;
   private horizon?: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>;
+  private readonly visibleGround = new VisibleGround();
+  private clipGround = false;
   private collisionGround?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private terrainJoin?: THREE.Mesh;
   private joinDirty = false;
@@ -139,6 +144,12 @@ export class SurfaceScene {
     groundCloudMapBlend: { value: 0 },
   };
   private readonly light = new THREE.DirectionalLight(0xffffff, 2.2);
+  private readonly groundShadow: GroundShadow;
+  private readonly shadowOrigin = new THREE.Vector3();
+  private readonly shadowTarget = new THREE.Vector3();
+  private readonly shadowPosition = new THREE.Vector3();
+  private readonly shadowAttitude = new THREE.Quaternion();
+  private shadowBody?: BodyId;
   private readonly secondaryLight = new THREE.DirectionalLight(0xffffff, 0);
   private readonly ambient = new THREE.HemisphereLight(0xd9d9d9, 0x323232, 0.8);
   private readonly skyMaterial = new THREE.ShaderMaterial({
@@ -208,6 +219,7 @@ export class SurfaceScene {
       }`,
   });
   constructor(private readonly shadowCaster?: THREE.Object3D) {
+    this.groundShadow = new GroundShadow(this.light, shadowCaster);
     this.sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.skyMaterial);
     this.sky.frustumCulled = false;
     // Composite the sky before local terrain so mountain silhouettes occlude it.
@@ -231,6 +243,7 @@ export class SurfaceScene {
       this.light.shadow.map?.dispose(); this.light.shadow.map = null;
       this.light.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
     }
+    if (!this.light.shadow.map) this.invalidateLanderShadow();
     this.terrainUniforms.groundCloudSteps.value = quality.cloudSteps;
     this.terrainUniforms.fieldReflections.value = quality.reflectionLevel;
     const defines = this.skyMaterial.defines;
@@ -329,9 +342,54 @@ export class SurfaceScene {
     uniforms.cloudColor.value.set(weather.tint);
     uniforms.time.value = ship.elapsed;
   }
+  invalidateLanderShadow() {
+    this.light.shadow.autoUpdate = true;
+    this.shadowBody = undefined;
+  }
+
+  releaseLocalDraw() {
+    this.clipGround = false;
+    this.visibleGround.dispose();
+    this.invalidateLanderShadow();
+  }
+
+  renderLocal(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    // Only the colour pass of the two close grids can be clipped. Neither
+    // Rapier nor terrain stitching should ever see the reduced index ranges.
+    if (!this.group.visible || !this.clipGround || renderer.shadowMap.type === THREE.VSMShadowMap) {
+      this.visibleGround.dispose();
+      renderer.render(scene, camera);
+      return;
+    }
+    this.visibleGround.update(camera, this.horizon, this.collisionGround);
+    try { renderer.render(scene, camera); }
+    finally { this.visibleGround.restore(); }
+  }
+
+  /** With only the parked lander casting, waves, clouds and the viewing
+   * camera can change without changing a single shadow-map texel. */
+  private updateLanderShadow(ship: ShipDynamics, body: BodyId, parked: boolean) {
+    if (!parked || !this.light.castShadow) {
+      this.invalidateLanderShadow();
+      return;
+    }
+    const shadow = this.light.shadow;
+    shadow.autoUpdate = false;
+    if (shadow.map && this.shadowBody === body && this.shadowOrigin.equals(this.group.position)
+      && this.shadowTarget.equals(this.light.target.position) && this.shadowPosition.equals(this.light.position)
+      && this.shadowAttitude.equals(ship.orientation)) return;
+    this.shadowBody = body;
+    this.shadowOrigin.copy(this.group.position);
+    this.shadowTarget.copy(this.light.target.position);
+    this.shadowPosition.copy(this.light.position);
+    this.shadowAttitude.copy(ship.orientation);
+    // Keep the dirty flag set until WebGLShadowMap has actually rendered.
+    shadow.needsUpdate = true;
+  }
+
   update(ship: ShipDynamics, camera: THREE.PerspectiveCamera, sunlight: THREE.PointLight,
     walker?: WalkingDynamics, env = ship.environment,
-    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm)) {
+    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), parked = false) {
     this.updateSky(ship, camera, sunlight, env, true, walker, samples);
     const center = new THREE.Vector3().fromArray(env.body.position);
     const sun = sunlight.position.clone().normalize();
@@ -358,7 +416,10 @@ export class SurfaceScene {
     this.updateCollisionGround(env.body.id, walker);
     this.terrainUniforms.fieldTime.value = ship.elapsed;
     this.terrainUniforms.fieldClose.value = env.profile.solid
-      ? 1 - THREE.MathUtils.smoothstep(env.groundAltitudeKm, 2, 14) : 0;
+      ? 1 - THREE.MathUtils.smoothstep(env.groundAltitudeKm, 2, grainLimitKm) : 0;
+    // On ascent keep an existing clipped buffer for two more kilometres.
+    // Crossing successive ridges should not re-upload a globe each time.
+    this.clipGround = env.profile.solid && env.groundAltitudeKm < grainLimitKm + (this.clipGround ? 2 : 0);
     this.terrainUniforms.fieldDay.value = day * (samples[0]?.visibility ?? 0);
     if (env.body.id === "miller" && samples[0]) {
       this.terrainUniforms.fieldShadowAngle.value = samples[0].body.radius / Math.max(sunlight.position.length(), 1e-6);
@@ -399,6 +460,10 @@ export class SurfaceScene {
     const visible = this.shadowCaster?.visible
       ?? (!!walker?.active || (ship.landingPhase === "landed" && ship.camera === "chase"));
     this.light.castShadow = visible && this.light.intensity > 0;
+    this.updateLanderShadow(ship, env.body.id, parked && !walking);
+    // Three expands the physical lighting loop by visible light count.
+    // Keep that count stable through eclipses and skip absent companions.
+    this.secondaryLight.visible = !!samples[1];
     this.secondaryLight.target.position.copy(focus);
     this.secondaryLight.position.copy(focus).addScaledVector(samples[1]?.direction ?? sun, 150);
     this.secondaryLight.color.copy(samples[1]?.color ?? this.light.color);
@@ -452,6 +517,7 @@ export class SurfaceScene {
     fields.fieldRegionOffset.value.set(eastM % 65536, northM % 65536);
     const retained = this.horizonBodyId === env.body.id ? this.horizon : undefined;
     if (!retained) {
+      this.clipGround = false;
       this.disposeCollisionGround();
       this.scatter?.dispose();
       this.scatter = undefined;
@@ -497,9 +563,10 @@ export class SurfaceScene {
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, transparent: true });
     const kind = groundMaterialKind(env.body.id);
     const echoMoon = env.body.id === "echo-thalassa" || env.body.id === "cinder";
-    material.customProgramCacheKey = () => echoMoon ? "echo-globe" : `surface-globe-${kind}`;
+    material.customProgramCacheKey = () => (echoMoon ? "echo-globe" : `surface-globe-${kind}`) + "-bounded-shadow-v1";
     if (echoMoon) this.echoTerrain = echoTerrainTexture(env.body.id);
     material.onBeforeCompile = shader => {
+      this.groundShadow.patch(shader);
       Object.assign(shader.uniforms, this.terrainUniforms);
       if (kind) Object.assign(shader.uniforms, this.cloudUniforms);
       if (echoMoon) {
@@ -571,6 +638,7 @@ export class SurfaceScene {
     this.horizon.frustumCulled = false;
     this.horizon.receiveShadow = true;
     this.horizon.renderOrder = -15;
+    this.horizon.onBeforeRender = this.groundShadow.beforeRender;
     this.group.add(this.horizon);
   }
   private disposeCollisionGround() {
@@ -593,13 +661,14 @@ export class SurfaceScene {
         source.onBeforeCompile(shader, renderer);
         shader.uniforms.groundVertexOffset = this.patchVertexOffset;
       };
-      material.customProgramCacheKey = () => `rapier-ground-${bodyId}`;
+      material.customProgramCacheKey = () => `rapier-ground-${bodyId}-bounded-shadow-v1`;
       const createMesh = (name: string) => {
         const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
         mesh.name = name;
         mesh.frustumCulled = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -14;
+        mesh.onBeforeRender = this.groundShadow.beforeRender;
         this.group.add(mesh);
         return mesh;
       };
@@ -632,6 +701,7 @@ export class SurfaceScene {
     this.patchVertexOffset.value.copy(this.collisionGround.position);
   }
   dispose() {
+    this.releaseLocalDraw();
     this.bindHorizonMaps(null, null);
     this.scatter?.dispose();
     this.cloudUniforms.atmosphericField.value.dispose();
