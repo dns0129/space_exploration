@@ -13,6 +13,10 @@ export class ExplorerView {
   private poseSuit?: ReturnType<typeof createExplorerSuit>;
   private readonly lander: ReturnType<typeof createLander>;
   private readonly landerRadiusM: number;
+  private readonly landerBounds: THREE.Box3;
+  private readonly inverseHull = new THREE.Quaternion();
+  private readonly localUp = new THREE.Vector3();
+  private approachPlume?: THREE.Group;
   private readonly beacon: THREE.Mesh;
   private readonly shadow: THREE.Mesh;
   private stride = 0;
@@ -51,8 +55,8 @@ export class ExplorerView {
     this.shadow.rotation.x = -Math.PI / 2;
     this.lander.group.scale.setScalar(24 / this.lander.hullLength);
     this.lander.gear.visible = true;
-    const bounds = new THREE.Box3().setFromObject(this.lander.group);
-    this.landerRadiusM = bounds.min.negate().max(bounds.max).length();
+    const bounds = this.landerBounds = new THREE.Box3().setFromObject(this.lander.group);
+    this.landerRadiusM = bounds.min.clone().negate().max(bounds.max).length();
     this.group.add(this.astronaut, this.lander.group, this.beacon, this.shadow);
     // The local sky and terrain composite in the transparent pass. Draw the
     // explorer after them, retaining depth writes so the terrain still occludes feet.
@@ -75,6 +79,8 @@ export class ExplorerView {
   }
 
   private placeLander(ship: ShipDynamics, up: THREE.Vector3, local: THREE.Vector3) {
+    // Raycasts for a walking camera should never hit an inactive plume.
+    this.approachPlume?.removeFromParent();
     const ground = this.ground.copy(local).addScaledVector(up, -LANDING_CLEARANCE_KM * METRES_PER_KILOMETRE);
     // The enlarged orbital hull is replaced by a 24 m lander in both surface views.
     this.lander.group.quaternion.copy(ship.orientation);
@@ -82,11 +88,41 @@ export class ExplorerView {
     return ground;
   }
 
-  updateParked(ship: ShipDynamics, outward: THREE.Vector3, local = ship.localPositionM) {
+  private showLanderOnly() {
     this.group.visible = true;
     this.onFoot = this.hasLocalCamera = false;
     this.astronaut.visible = this.shadow.visible = this.beacon.visible = false;
+  }
+
+  updateParked(ship: ShipDynamics, outward: THREE.Vector3, local = ship.localPositionM) {
+    this.showLanderOnly();
     this.placeLander(ship, outward, local);
+  }
+
+  /** A very low manual bank or a cancelled climb can put a wing or nozzle
+   * below the tangent plane. Project the existing hull box onto local up.
+   * Apply the correction only to the visual offset, before camera framing. */
+  clearFlightHull(hull: THREE.Group, up: THREE.Vector3, heightKm: number) {
+    const scale = this.lander.group.scale.y;
+    const clearance = (heightKm + LANDING_CLEARANCE_KM) * METRES_PER_KILOMETRE + hull.position.dot(up) * scale;
+    if (clearance >= this.landerRadiusM) return;
+    const { x, y, z } = this.localUp.copy(up).applyQuaternion(this.inverseHull.copy(hull.quaternion).invert());
+    const { min, max } = this.landerBounds;
+    const lowest = x * (x > 0 ? min.x : max.x) + y * (y > 0 ? min.y : max.y) + z * (z > 0 ? min.z : max.z);
+    if (lowest + clearance < 0) hull.position.addScaledVector(up, -(lowest + clearance) / scale);
+  }
+
+  /** In the last kilometre use the same geometry, lights, depth buffer and
+   * terrain shadow as the parked craft. Keep the flight engine uniforms live. */
+  updateApproach(ship: ShipDynamics, flight: ReturnType<typeof createShip>) {
+    this.showLanderOnly();
+    const hull = this.lander.group;
+    hull.quaternion.copy(flight.group.quaternion);
+    hull.position.copy(ship.localPositionM).addScaledVector(flight.group.position, hull.scale.y);
+    const plume = this.approachPlume ??= flight.exhaust.clone();
+    if (!plume.parent) hull.add(plume);
+    plume.visible = flight.exhaust.visible;
+    plume.scale.copy(flight.exhaust.scale);
   }
 
   update(walker: WalkingDynamics, ship: ShipDynamics, camera: THREE.PerspectiveCamera,

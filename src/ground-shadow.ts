@@ -7,6 +7,9 @@ const chunk = THREE.ShaderChunk.shadowmap_pars_fragment.replace(original, `
   #if defined( SHADOWMAP_TYPE_PCF_SOFT ) && NUM_DIR_LIGHT_SHADOWS == 1 && NUM_SPOT_LIGHT_SHADOWS == 0
     bool inFrustum = all(greaterThanEqual(shadowCoord.xy, groundShadowBounds.xy))
       && all(lessThanEqual(shadowCoord.xy, groundShadowBounds.zw));
+    // Soften the ground projection before the receiver crosses the far
+    // plane on approach. Keep the full PCF kernel and hull self-shadow.
+    if (inFrustum) shadowIntensity *= 1.0 - smoothstep(0.72, 1.0, shadowCoord.z);
   #else
     ${original}
   #endif`);

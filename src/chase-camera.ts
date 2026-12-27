@@ -2,6 +2,18 @@ import * as THREE from "three";
 import { unitTerrainSampler } from "../shared/surface.mjs";
 import type { ShipDynamics } from "./ship-dynamics";
 
+const pitchAxis = new THREE.Vector3(1, 0, 0);
+
+/** Guidance aims vertically as soon as contact ends. The 24 m hull first
+ * lifts clear of the ground on its landing axis, then follows that heading.
+ * Both cameras use this pose. It never changes the pilot's saved attitude. */
+export function flightDisplayOrientation(ship: ShipDynamics, heightKm: number, out: THREE.Quaternion) {
+  if (ship.landingPhase !== "ascending" || ship.landedBody || heightKm >= 0.045)
+    return out.copy(ship.orientation);
+  const pitch = THREE.MathUtils.smoothstep(heightKm, 0.010, 0.045);
+  return out.setFromAxisAngle(pitchAxis, (pitch - 1) * Math.PI / 2).premultiply(ship.orientation);
+}
+
 function clampVertical(
   offset: THREE.Vector3, attitude: THREE.Quaternion, outward: THREE.Vector3, limit: number,
 ) {

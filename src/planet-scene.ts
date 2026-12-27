@@ -8,7 +8,7 @@ import { SURFACE_MAPS } from "./body-textures";
 import type { PlanetModel } from "./planet-models";
 import { bodySystem, systemConfig } from "../shared/world-navigation.mjs";
 import { ShipDynamics, emptyInput } from "./ship-dynamics";
-import { constrainChaseCamera, frameChaseClimb } from "./chase-camera";
+import { constrainChaseCamera, flightDisplayOrientation, frameChaseClimb } from "./chase-camera";
 import { FlightControls } from "./flight-controls";
 import { WalkingDynamics } from "./walking-dynamics";
 import { initializeWalkingPhysics, walkingPhysicsReady } from "./walking-physics";
@@ -269,9 +269,15 @@ const earthCloudFragment = /* glsl */ `
   }
 `;
 
-/** Owns rendering and GPU resources; UI consumes its public controls and metrics. */
 const EARTH_BASE_FILES = ["earth-day.jpg", "earth-night.jpg", "earth-terrain-4k.png", "earth-clouds-4k.jpg"];
+// On descent the hull reaches its true length, then its lighting catches
+// up with the terrain before gear deployment and the local depth pass.
+const LANDER_SIZE_ALTITUDE_KM = 2;
+const GEAR_ALTITUDE_KM = 1;
+const flightSkyTint = new THREE.Color(0xc1e6ee);
+const flightGroundTint = new THREE.Color(0x233643);
 
+/** Owns rendering and GPU resources; UI consumes its public controls and metrics. */
 export class SolarScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly hdr: HdrPipeline;
@@ -320,7 +326,7 @@ export class SolarScene {
   private readonly orbitalLightCache = new WeakMap<PlanetModel, {
     config: WorldConfig; position: number[]; samples: StellarSample[];
   }>();
-  private readonly shipAmbient = new THREE.HemisphereLight(0xc1e6ee, 0x233643, 0.85);
+  private readonly shipAmbient = new THREE.HemisphereLight(flightSkyTint, flightGroundTint, 0.85);
   private readonly shipRim = new THREE.DirectionalLight(0x77bfff, 0.45);
   private shipScale = SHIP_LENGTH_KM / (6371 * this.ship.hullLength);
   private renderedShipScale = this.shipScale;
@@ -492,6 +498,7 @@ export class SolarScene {
   private readonly flightForward = new THREE.Vector3();
   private flightBoost = 0;
   private readonly bankRotation = new THREE.Quaternion();
+  private readonly displayOrientation = new THREE.Quaternion();
   private readonly flightAxis = new THREE.Vector3(0, 0, 1);
   private readonly models = new Map<BodyId, PlanetModel>();
   private earthChart?: PlanetModel;
@@ -1454,6 +1461,15 @@ export class SolarScene {
       this.shipRim.position.copy(this.shipSun.position).multiplyScalar(-1);
       this.shipRim.intensity = (0.06 + atmosphereBounce * 0.18) * this.flightLight.illumination;
       this.shipAmbient.intensity = 0.055 + this.flightLight.illumination * (0.17 + atmosphereBounce * 0.35);
+      this.shipAmbient.position.set(0, 1, 0);
+      this.shipAmbient.color.copy(flightSkyTint);
+      this.shipAmbient.groundColor.copy(flightGroundTint);
+      if (!this.aboardStarship && this.renderPolicy.mode === "surface" && environment.profile.solid
+          && environment.groundAltitudeKm < LANDER_SIZE_ALTITUDE_KM) {
+        const blend = 1 - THREE.MathUtils.smoothstep(environment.groundAltitudeKm, GEAR_ALTITUDE_KM, LANDER_SIZE_ALTITUDE_KM);
+        this.shipRim.intensity *= 1 - blend;
+        this.surfaceScene.blendApproachLight(environment.outward, blend, this.shipSun, this.secondaryShipSun, this.shipAmbient);
+      }
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
       this.renderer.render(this.shipScene, camera);
@@ -2368,22 +2384,25 @@ export class SolarScene {
     // silhouette. Interpolate in log space to keep the camera outside the
     // fuselage and avoid a several-hundred-fold size jump on final approach.
     const surfaceHull = environment.profile.solid
-      ? 1 - THREE.MathUtils.smoothstep(environment.groundAltitudeKm, 0, 2) : 0;
+      ? 1 - THREE.MathUtils.smoothstep(environment.groundAltitudeKm, 0, LANDER_SIZE_ALTITUDE_KM) : 0;
     const landerScale = ship.scale.metresToUniverseDistance(24) / this.ship.hullLength;
     const flightSize = !this.aboardStarship && environment.profile.solid
-      ? THREE.MathUtils.smoothstep(environment.groundAltitudeKm, 2, 78) : 1;
+      ? THREE.MathUtils.smoothstep(environment.groundAltitudeKm, LANDER_SIZE_ALTITUDE_KM, 78) : 1;
     const previousScale = this.renderedShipScale;
     const scale = this.renderedShipScale = flightSize === 1 ? this.shipScale
       : landerScale * Math.pow(this.shipScale / landerScale, flightSize);
     const surfaceView = environment.profile.solid ? 1-THREE.MathUtils.smoothstep(environment.groundAltitudeKm,20,50) : 0;
+    const heading = flightDisplayOrientation(ship, environment.groundAltitudeKm, this.displayOrientation);
     this.ship.group.position.set(0, this.ship.landingFootOffset * surfaceHull
-      - ship.scale.kilometresToUniverseDistance(LANDING_CLEARANCE_KM) / scale * surfaceHull, 0).applyQuaternion(ship.orientation);
+      - ship.scale.kilometresToUniverseDistance(LANDING_CLEARANCE_KM) / scale * surfaceHull, 0).applyQuaternion(heading);
     this.ship.group.scale.setScalar(1);
-    const attitude = ship.orientation.clone().multiply(this.bankRotation.setFromAxisAngle(this.flightAxis, ship.bank));
-    this.ship.group.quaternion.copy(attitude);
+    const attitude = this.ship.group.quaternion.copy(heading).multiply(this.bankRotation.setFromAxisAngle(this.flightAxis, ship.bank));
     const exterior = !this.aboardStarship && ship.camera === "chase" && !ship.warping && !this.walking;
     const parked = exterior && mode === "surface" && ship.landingPhase === "landed";
-    this.ship.group.visible = exterior && !parked;
+    const lowFlight = environment.profile.solid && environment.groundAltitudeKm < GEAR_ALTITUDE_KM;
+    const approach = exterior && !parked && mode === "surface" && lowFlight;
+    this.ship.group.visible = exterior && !parked && !approach;
+    if (approach) this.explorerView.clearFlightHull(this.ship.group, environment.outward, environment.groundAltitudeKm);
     if (this.aboardStarship) {
       if (!this.starshipHull) {
         this.starshipHull = createPilotedHull(this.flightModelById.get("earth-station")?.group
@@ -2416,14 +2435,14 @@ export class SolarScene {
       : THREE.MathUtils.lerp(5.55 + this.flightBoost * 0.55, 4.75, surfaceHull);
     if (!this.walking) {
       const offset = new THREE.Vector3(ship.camera === "chase" ? chaseX : 0,
-        ship.camera === "chase" ? chaseY : 0,ship.camera === "chase" ? chaseZ : 0).multiplyScalar(cameraScale).applyQuaternion(ship.orientation);
+        ship.camera === "chase" ? chaseY : 0,ship.camera === "chase" ? chaseZ : 0).multiplyScalar(cameraScale).applyQuaternion(heading);
       if (ship.camera === "chase") {
         if (previousScale !== scale) this.camera.position.multiplyScalar(scale / previousScale);
         if (!this.aboardStarship) frameChaseClimb(offset, attitude, environment, portrait);
         this.camera.position.lerp(offset, blend);
         const nearAtmosphere = constrainChaseCamera(this.camera.position, attitude, ship, environment);
         this.camera.up.set(0, 1, 0).applyQuaternion(attitude);
-        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.orientation);
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(heading);
         this.camera.up.lerp(environment.outward, nearAtmosphere * Math.pow(forward.dot(environment.outward), 2)).normalize();
         const orbitalAim = orbitalY / (this.photoMode ? 0.18 : 0.145) - 5.55;
         const aimDistance = this.aboardStarship ? 0.8 : THREE.MathUtils.lerp(orbitalAim, 2.65, surfaceView);
@@ -2460,6 +2479,7 @@ export class SolarScene {
       this.camera.fov = this.localRenderCamera.fov;
     } else {
       if (parked) this.explorerView.updateParked(ship, environment.outward);
+      else if (approach) this.explorerView.updateApproach(ship, this.ship);
       else this.explorerView.group.visible = false;
       this.localRenderCamera.copy(this.camera, false);
       this.localRenderCamera.position.copy(ship.localPositionM)
@@ -2486,7 +2506,7 @@ export class SolarScene {
     } else this.updateOrbitalSky(ship, environment);
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);
-    this.ship.gear.visible = ship.landingPhase !== "manual" || (environment.profile.solid && environment.groundAltitudeKm < 1);
+    this.ship.gear.visible = ship.landingPhase !== "manual" || lowFlight;
   }
   private animateFlight(delta: number, time: number, frameSeconds: number) {
     const ship = this.dynamics!;

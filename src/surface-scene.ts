@@ -152,6 +152,8 @@ export class SurfaceScene {
   private shadowBody?: BodyId;
   private readonly secondaryLight = new THREE.DirectionalLight(0xffffff, 0);
   private readonly ambient = new THREE.HemisphereLight(0xd9d9d9, 0x323232, 0.8);
+  private readonly skyTurn = new THREE.Quaternion();
+  private readonly approachTurn = new THREE.Quaternion();
   private readonly skyMaterial = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, depthTest: false,
     uniforms: { ...this.cloudUniforms, rotation: { value: new THREE.Matrix3() },
@@ -392,6 +394,21 @@ export class SurfaceScene {
     this.visibleGround.update(camera, this.horizon, this.collisionGround);
     try { renderer.render(scene, camera); }
     finally { this.visibleGround.restore(); }
+  }
+
+  /** The last kilometre is drawn in the terrain pass. Match its sky and
+   * daylight in the independent hull pass before handing off the geometry. */
+  blendApproachLight(up: THREE.Vector3, blend: number, primary: THREE.DirectionalLight,
+    secondary: THREE.DirectionalLight, ambient: THREE.HemisphereLight) {
+    primary.intensity = THREE.MathUtils.lerp(primary.intensity, this.light.intensity, blend);
+    secondary.intensity = THREE.MathUtils.lerp(secondary.intensity, this.secondaryLight.intensity, blend);
+    ambient.intensity = THREE.MathUtils.lerp(ambient.intensity, this.ambient.intensity, blend);
+    ambient.color.lerp(this.ambient.color, blend);
+    ambient.groundColor.lerp(this.ambient.groundColor, blend);
+    // Rotate the hemisphere instead of interpolating through a zero vector
+    // on approach to the south pole.
+    this.skyTurn.setFromUnitVectors(ambient.position, up);
+    ambient.position.applyQuaternion(this.approachTurn.identity().slerp(this.skyTurn, blend));
   }
 
   /** With only the parked lander casting, waves, clouds and the viewing

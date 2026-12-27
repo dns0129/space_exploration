@@ -99,6 +99,38 @@ test("the surface lander shares buffers but keeps independent materials, gear, p
   assert.equal(explorerSuit.visible, false, "hide the helmet in first person");
 });
 
+test("the local craft clears the landing plane through steep banks without moving the simulation", () => {
+  const flight = createShip();
+  const explorer = new ExplorerView(flight);
+  const lander = explorer.group.getObjectByName("Voyager surface lander");
+  const scale = 24 / flight.hullLength;
+  const ship = { localPositionM: new THREE.Vector3(24, 31, -43), orientation: new THREE.Quaternion() };
+  const centre = ship.localPositionM.clone();
+  const up = new THREE.Vector3(.54, -.45, .31).normalize();
+  const box = new THREE.Box3().setFromObject(lander);
+  const vertex = new THREE.Vector3();
+  for (const h of [0, .002, .012, .25]) {
+    for (let i = 0; i < 40; ++i) {
+      flight.group.quaternion.setFromEuler(new THREE.Euler(i*.35, i*.63, i*.76));
+      flight.group.position.set(0, flight.landingFootOffset - 6 / scale, 0).applyQuaternion(flight.group.quaternion);
+      const before = flight.group.position.clone();
+      explorer.clearFlightHull(flight.group, up, h);
+      if (h >= .25) assert(before.equals(flight.group.position));
+      explorer.updateApproach(ship, flight);
+      assert(centre.equals(ship.localPositionM));
+      assert(lander.quaternion.equals(flight.group.quaternion));
+      assert(lander.getObjectByName("Twin ion exhaust").children[0].material === flight.exhaust.children[0].material);
+      for (const x of [box.min.x,box.max.x]) for (const y of [box.min.y,box.max.y]) for (const z of [box.min.z,box.max.z]) {
+        vertex.set(x,y,z).applyQuaternion(lander.quaternion).add(lander.position).sub(centre);
+        assert(vertex.dot(up) + (h + LANDING_CLEARANCE_KM) * 1000 >= -1e-6);
+      }
+    }
+  }
+  explorer.updateParked(ship, up);
+  assert.equal(lander.getObjectByName("Twin ion exhaust"), undefined);
+  assert.equal(flight.exhaust.parent, flight.group);
+});
+
 test("the piloted ring ship reuses station vertices without inheriting its orbital frame", () => {
   const { group: station } = createStarshipHull();
   station.position.set(1234, -51, 72);

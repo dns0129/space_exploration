@@ -2,8 +2,41 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { ShipDynamics, emptyInput } from "../src/ship-dynamics.ts";
-import { constrainChaseCamera, frameChaseClimb } from "../src/chase-camera.ts";
+import { constrainChaseCamera, flightDisplayOrientation, frameChaseClimb } from "../src/chase-camera.ts";
 import { sampleSurface } from "../shared/spatial-frame.mjs";
+
+test("the displayed hull lifts before pitching, preserving launch azimuth and simulation attitude", () => {
+  const pose = new THREE.Quaternion();
+  for (const id of ["miller", "mann", "edmunds", "moon"]) {
+    for (const site of [[0, 1, 0], [0, -1, 0], [.47, .35, -.81]]) {
+      const ship = new ShipDynamics();
+      assert.equal(ship.placeOnSurface(id, site), null);
+      const parked = ship.orientation.clone();
+      const up = ship.environment.outward;
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(parked);
+      assert.equal(ship.takeOff(), null);
+      const previous = flightDisplayOrientation(ship, 0, pose).clone();
+      assert(previous.angleTo(parked) < 1e-6);
+      let last = 0, pitch = 0;
+      for (let frame = 0; frame < 220; ++frame) {
+        ship.step(1 / 60, emptyInput());
+        const physical = ship.orientation.clone();
+        const h = ship.environment.groundAltitudeKm;
+        flightDisplayOrientation(ship, h, pose);
+        assert(ship.orientation.equals(physical));
+        assert(new THREE.Vector3(1, 0, 0).applyQuaternion(pose).dot(right) > 0.999999);
+        pitch = new THREE.Vector3(0, 0, -1).applyQuaternion(pose).dot(up);
+        assert(pitch >= last - 1e-6);
+        assert(previous.angleTo(pose) < .05);
+        if (h < .01) assert(pose.angleTo(parked) < 1e-5);
+        if (h >= .045) assert(pose.equals(physical));
+        last = pitch;
+        previous.copy(pose);
+      }
+      assert(pitch > .99999);
+    }
+  }
+});
 
 test("a ridge between the ship and camera stays below the view on launch and while paused", () => {
   const sites = [
