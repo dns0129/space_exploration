@@ -80,31 +80,45 @@ export class PanelLayout {
     this.panel(".flight-key-guide", "快捷操作", "keys", this.flight.right, false);
     this.addRailControls();
     this.addFocusMode();
-    this.fitTargetMarker();
+    this.fitOverlays();
     this.expand(this.settings, true);
   }
 
   // Read the panel boundaries only when the layout changes. In portrait
   // the two side docks sit together above the view, with touch pads below.
-  private fitTargetMarker() {
+  private fitOverlays() {
     const marker = document.querySelector<HTMLElement>("#flight-marker")!;
     const ui = document.querySelector<HTMLElement>("#flight-ui")!;
-    const { left, right, bottom } = this.flight;
+    const toast = document.querySelector<HTMLElement>("#toast")!;
     const observer = new ResizeObserver(() => {
+      const flying = !ui.hidden;
+      const { left, right, bottom } = flying ? this.flight : this.observe;
+      const l = left.getBoundingClientRect(), r = right.getBoundingClientRect();
+      if (!l.width || !r.width) return;
+      const stacked = r.left - l.right < 144;
+      const upperEdge = stacked ? Math.max(l.bottom, r.bottom) : Math.max(l.top, r.top);
+      // Use the actual gap, including compact mode and orientation changes.
+      // A pointer-transparent notice can still hide the labels of controls.
+      const start = stacked ? l.left : l.right;
+      const end = stacked ? r.right : r.left;
+      toast.style.setProperty("--notice-center", `${(start + end) / 2}px`);
+      toast.style.setProperty("--notice-top", `${upperEdge + 7}px`);
+      toast.style.setProperty("--notice-width", `${end - start - 14}px`);
+      if (!flying) return;
       const frame = ui.getBoundingClientRect();
       if (!frame.width || !frame.height) return;
-      const l = left.getBoundingClientRect(), r = right.getBoundingClientRect();
       const base = bottom.getBoundingClientRect();
-      const stacked = r.left - l.right < 144;
-      const top = (stacked ? Math.max(l.bottom, r.bottom) : Math.max(l.top, r.top)) - frame.top;
+      const top = upperEdge - frame.top;
       const lower = (base.height ? base.top - frame.top : frame.height);
-      const inset = Math.min(24, Math.max(0, (lower - top) / 4));
+      // Offscreen arrows need room for their caption as well. Reserve the
+      // arrow radius, the gap to the caption, its line box and a small gutter.
+      const inset = Math.min(9 + 14 + 24 + 5, Math.max(0, (lower - top) / 2));
       marker.style.setProperty("--nav-left", `${(stacked ? 0 : l.right - frame.left) + 60}px`);
       marker.style.setProperty("--nav-right", `${(stacked ? frame.width : r.left - frame.left) - 60}px`);
       marker.style.setProperty("--nav-top", `${top + inset}px`);
       marker.style.setProperty("--nav-bottom", `${lower - inset}px`);
     });
-    for (const node of [ui, left, right, bottom]) observer.observe(node);
+    for (const node of [ui, ...Object.values(this.flight), ...Object.values(this.observe)]) observer.observe(node);
   }
 
   setMode(flying: boolean) {

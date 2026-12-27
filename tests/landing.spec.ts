@@ -17,6 +17,9 @@ test("地表实际渲染，L 连续降落、暂停、保存恢复与起飞，桌
   await page.request.get("/api/flight/save");
   expect((await page.request.post("/api/flight/save", { data: {
     version: 2, worldLayoutVersion: world.layoutVersion, position: earth.position.map((value: number, i: number) => value + outward[i] * (earth.radius + height / world.unitsKm)),
+    // A slow ascent leaves time for a real click while the cancel control is
+    // still active, even when the software renderer takes seconds per frame.
+    lowFlightSpeedMps: 20,
     velocity: [0, 0, 0], orientation: [0, 0, 0, 1], target: "earth", camera: "chase", assist: true, elapsed: 0,
   } })).ok()).toBe(true);
   await page.goto("/#planet=earth");
@@ -39,6 +42,7 @@ test("地表实际渲染，L 连续降落、暂停、保存恢复与起飞，桌
   await page.locator("#flight-pause").click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "landed");
   await expect(page.locator("#flight-surface-altitude")).toHaveText(/离地 0(?:\.0)? m/);
+  await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
   await expect(page.locator("#flight-jump")).toBeDisabled();
   await page.locator("#flight-save").click();
   await expect(page.locator("#flight-storage")).toHaveText("已保存 · 服务端");
@@ -63,10 +67,11 @@ test("地表实际渲染，L 连续降落、暂停、保存恢复与起飞，桌
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await page.locator("#flight-resume").click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "landed");
+  await expect(page.locator("#flight-engine-slider")).toHaveValue("20");
   await page.locator("#flight-land").click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "ascending");
   await expect.poll(async () => Number((await page.locator("#flight-surface-altitude").textContent())!.replace(/[^\d.]/g, ""))).toBeGreaterThan(30);
-  await page.locator("#flight-land").click();
+  await page.locator("#flight-land").filter({ hasText: "中止起飞" }).click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "manual");
   expect(errors).toEqual([]);
 });

@@ -19,6 +19,10 @@ const terrainName: Partial<Record<BodyId, string>> = {
   miller: "浅海潮坪", mann: "冰川峡谷", edmunds: "红岩盆地",
 };
 const coarseInput = window.matchMedia("(pointer: coarse)");
+export function inputHint(keyboard: string, touch: string) {
+  return coarseInput.matches ? touch : keyboard;
+}
+const parkedHint = () => inputHint("E 离舱，L 起飞", "点「离开飞船」开始探索");
 function returnAction(distance: number, grounded: boolean) {
   const remaining = distance - BOARD_DISTANCE_M;
   if (remaining > 0) {
@@ -138,10 +142,24 @@ export class FlightInterface {
     $("#flight-align").onclick = () => {
       if (this.scene?.walking) { this.notify("请先返回飞船，再对准目标"); return; }
       this.scene?.alignFlight();
-      this.notify("航向已对准目标，按 W 启动推力");
+      this.notify(inputHint("航向已对准目标，按 W 启动推力", "航向已对准目标，按住「前进」启动推力"));
     };
     $("#flight-jump").onclick = () => this.jump();
-    $("#flight-land").onclick = () => this.land();
+    const landButton = $("#flight-land");
+    // An approach can finish between pressing "cancel" and releasing the
+    // button. Do not reinterpret that release as a fresh takeoff or descent.
+    const action = () => this.walking ? "walking" : this.landingPhase;
+    let pressedAction: ReturnType<typeof action> | undefined;
+    landButton.onpointerdown = event => {
+      if (event.isPrimary && event.button === 0) pressedAction = action();
+    };
+    landButton.onpointercancel = () => { pressedAction = undefined; };
+    landButton.onclick = event => {
+      const pressed = pressedAction;
+      pressedAction = undefined;
+      if (event.detail && pressed && pressed !== action()) return;
+      this.land();
+    };
     $("#flight-exit").onclick = () => this.explore();
     const engineSlider = $<HTMLInputElement>("#flight-engine-slider");
     const setSliderTarget = () => {
@@ -387,17 +405,17 @@ export class FlightInterface {
     if (this.scene?.walking) { this.explore(); return; }
     const previous = this.landingPhase;
     const wasPiloting = this.scene?.pilotingStarship;
-    const error = this.scene?.landFlight();
+    const error = this.scene?.landFlight(previous);
     if (error) { this.notify(error); return; }
     this.pause(false);
     if (wasPiloting && !this.scene?.aboardStarship) {
       this.sync();
-      this.notify(`${shuttleTransfer} · 自动下降中，空格可中止`);
+      this.notify(`${shuttleTransfer} · 自动下降中，${inputHint("空格", "点「刹车」")}可中止`);
       return;
     }
     if (this.scene?.inStation) {
       this.sync();
-      this.notify("已登上星舰 · 沿引导线前往驾驶室，绕过全息桌，到前窗驾驶台按 E 接管");
+      this.notify(inputHint("已登上星舰 · 沿引导线走到前窗驾驶台，按 E 接管", "沿引导线走到前窗驾驶台，点「接管星舰」"));
       return;
     }
     this.notify(previous === "landed" ? "起飞辅助启动，正在离开地表" : previous === "manual"
@@ -420,10 +438,18 @@ export class FlightInterface {
     if (error) { this.notify(error); return; }
     this.sync();
     if (stationReturn && !this.aboardStarship) {
-      this.notify(`${shuttleTransfer} · E 离舱探索，L 起飞`);
+      this.notify(`${shuttleTransfer} · ${parkedHint()}`);
       return;
     }
-    this.notify(stationReturn ? this.scene.pilotingStarship ? "已接管星舰 · W/S 推力，鼠标指向或方向键转向，R/F 升降，Q/E 翻滚，C 外部视角，X 离开驾驶座" : "已离开驾驶座 · 可在舰内自由走动，星舰继续由驾驶辅助控制" : returning ? "已返回飞船，按 L 起飞" : "已离开飞船 · WASD 行走，空格跳跃，Shift 奔跑；靠近飞船按 E 返回");
+    if (stationReturn) {
+      this.notify(this.scene.pilotingStarship
+        ? inputHint("已接管星舰 · W/S 控制推力，C 切换视角，X 离开驾驶座", "已接管星舰 · 拖动转向，点「离开驾驶座」返回舰内")
+        : "已离开驾驶座 · 星舰由驾驶辅助控制");
+    } else {
+      this.notify(returning
+        ? inputHint("已返回飞船，按 L 起飞", "已返回飞船，点「起飞」离开地表")
+        : inputHint("WASD 行走，空格跳跃，Shift 奔跑 · 靠近飞船按 E 返舱", "按住「前进」行走，拖动转向 · 靠近飞船可返舱"));
+    }
   }
   private sync() {
     const state = this.scene?.flightState();
@@ -504,7 +530,7 @@ export class FlightInterface {
     });
     reading("#flight-engine-hint", this.walking ? "返舱后可调节航速"
       : this.landingPhase !== "manual" || ["charging", "transit", "arrival"].includes(this.warpPhase) ? "辅助飞行 · 航速设定已保留"
-      : "W 推进 · 空格刹车");
+      : inputHint("W 推进 · 空格刹车", "按住「前进」推进，点「刹车」减速"));
   }
   private camera() {
     if (this.scene?.walking) {
@@ -606,19 +632,34 @@ export class FlightInterface {
       ? formatFlightSpeed(stats.speedKm / 299792.458, 1)
       : formatFlightSpeed(stats.speedKm * (metres ? 1000 : 1), 1));
     if (!this.walking) reading("#flight-speed-unit", lightspeed ? "× 光速" : metres ? "m/s" : "km/s");
+    // Terrain can be kilometres above the reference sphere. During an
+    // approach show clearance at the gear, while retaining a separately
+    // selected navigation target and its own interplanetary distance.
+    const solid = stats.environment.profile.solid;
+    const approach = solid && stats.landingPhase !== "manual";
+    const clearanceKm = stats.environment.groundAltitudeKm;
+    const clearanceM = solid ? decimalReading.format(clearanceKm * 1000) : "";
+    const groundUnit = clearanceKm < 10 ? " m" : " km";
+    const groundValue = approach && clearanceKm >= 10 ? decimalReading.format(clearanceKm) : clearanceM;
+    const atTarget = approach && stats.target === stats.nearest;
     const lightYearKm = 9460730472580.8;
     const useLy = stats.distanceKm >= lightYearKm * 0.05;
     const useAu = !useLy && stats.distanceKm > 1_000_000;
-    reading("#flight-distance", useLy ? (stats.distanceKm / lightYearKm).toFixed(3) : useAu ? (stats.distanceKm / 149597870.7).toFixed(3) : number(stats.distanceKm));
-    reading("#flight-distance-unit", useLy ? " 光年" : useAu ? " AU" : " km");
-    if (!this.walking) reading("#flight-distance-summary", `${$("#flight-distance").textContent}${$("#flight-distance-unit").textContent}`);
-    reading("#flight-distance-au", useLy ? `${(stats.distanceKm / 149597870.7).toLocaleString("zh-CN", { maximumFractionDigits: 1 })} AU` : useAu ? `${number(stats.distanceKm)} km` : `${(stats.distanceKm / 149597870.7).toFixed(6)} AU`);
+    const distance = atTarget ? groundValue : useLy ? (stats.distanceKm / lightYearKm).toFixed(3)
+      : useAu ? (stats.distanceKm / 149597870.7).toFixed(3) : number(stats.distanceKm);
+    const unit = atTarget ? groundUnit : useLy ? " 光年" : useAu ? " AU" : " km";
+    reading("#flight-distance", distance);
+    reading("#flight-distance-unit", unit);
+    if (!this.walking) reading("#flight-distance-summary", atTarget && stats.landingPhase === "landed" ? "已着陆" : distance + unit);
+    reading("#flight-distance-au", atTarget ? "距当地地表"
+      : useLy ? `${decimalReading.format(stats.distanceKm / 149597870.7)} AU`
+        : useAu ? `${number(stats.distanceKm)} km` : `${(stats.distanceKm / 149597870.7).toFixed(6)} AU`);
     if (!this.walking) reading("#flight-system", `当前位置 · ${STAR_SYSTEMS.find(system => system.id === stats.systemId)!.name}`);
     const labels = { ready: "引擎就绪", charging: "引擎蓄能", transit: "跃迁航行", arrival: "减速抵达", cooldown: "引擎冷却" };
     const activeWarp = ["charging", "transit", "arrival"].includes(stats.warpPhase);
     if (stats.landingPhase === "landed" && this.landingPhase !== "landed") {
-      this.notify(transferred ? `${shuttleTransfer} · E 离舱探索，L 起飞`
-        : `已在${getBody(stats.nearest).name}地表着陆，按 E 离舱探索，或 L / R 起飞`);
+      const arrival = transferred ? shuttleTransfer : `已在${getBody(stats.nearest).name}着陆`;
+      this.notify(`${arrival} · ${parkedHint()}`);
     }
     this.landingPhase = stats.landingPhase;
     const transfer = this.scene?.pilotingStarship && stats.landingPhase === "manual" && !stats.landingBlockReason && !activeWarp;
@@ -633,15 +674,15 @@ export class FlightInterface {
     }
     publishMetric($("#flight-surface"), "phase", stats.landingPhase);
     reading("#flight-surface-state", { manual: "手动航行", descending: "自动下降 · 起落架展开", landed: "已着陆 · 引擎待命", ascending: "起飞辅助 · 正在爬升" }[stats.landingPhase]);
-    reading("#flight-surface-altitude", stats.environment.profile.solid
-      ? `离地 ${(stats.environment.groundAltitudeKm * 1000).toLocaleString("zh-CN", { maximumFractionDigits: 1 })} m`
-      : "无固体地表");
+    reading("#flight-surface-altitude", solid ? `离地 ${clearanceM} m` : "无固体地表");
     reading("#flight-atmosphere", stats.environment.atmospheric
       ? `大气密度 ${stats.environment.density.toFixed(3)} · ${stats.environment.density > 0.02 ? "气动阻力生效" : "稀薄大气"}`
       : "真空环境 · 无大气阻力");
-    reading("#flight-landing-hint", stats.landingPhase === "landed" ? "E 离舱探索 · L / R 起飞 · 可保存地表位置"
-      : stats.landingPhase === "descending" || stats.landingPhase === "ascending" ? "空格或手动操纵中止 · 暂停冻结进度"
-      : transfer ? "L 转乘穿梭机着陆 · TERRA 将返回地球停泊区" : stats.landingBlockReason ?? "L 自动着陆 · 辅助下降与制动");
+    reading("#flight-landing-hint", stats.landingPhase === "landed" ? `${parkedHint()} · 可保存地表位置`
+      : stats.landingPhase === "descending" || stats.landingPhase === "ascending"
+        ? inputHint("空格或手动操纵中止 · 暂停冻结进度", "点「刹车」或手动操纵可中止")
+        : transfer ? "转乘穿梭机后，TERRA 将返回地球停泊区"
+          : stats.landingBlockReason ?? inputHint("L 自动着陆 · 辅助下降与制动", "点「自动着陆」辅助下降与制动"));
     if (docking && stats.landingPhase === "manual") {
       reading("#flight-surface-state", "星舰停泊系统");
       reading("#flight-surface-altitude", `距星舰 ${number(stats.distanceKm)} km`);
@@ -662,7 +703,9 @@ export class FlightInterface {
     publishMetric($("#warp-engine"), "phase", stats.warpPhase);
     reading("#warp-label", stats.warpPhase === "ready" && stats.warpBlockReason ? "跃迁受限" : labels[stats.warpPhase]);
     $("#warp-progress").style.width = `${stats.warpProgress * 100}%`;
-    reading("#warp-hint", stats.warpPhase === "ready" ? stats.warpBlockReason ?? "选择目的地，按 J 蓄能启航" : stats.warpPhase === "cooldown" ? "可自由驾驶，冷却后可再次跃迁" : `${Math.round(stats.warpProgress * 100)}% · ${getBody(stats.target).name}`);
+    reading("#warp-hint", stats.warpPhase === "ready"
+      ? stats.warpBlockReason ?? inputHint("选择目的地，按 J 蓄能启航", "选择目的地，点「跃迁」蓄能启航")
+      : stats.warpPhase === "cooldown" ? "可自由驾驶，冷却后可再次跃迁" : `${Math.round(stats.warpProgress * 100)}% · ${getBody(stats.target).name}`);
     $("#warp-cancel").hidden = !activeWarp;
     const pilotRequired = this.walking
       ? this.scene?.inStation ? `请先${helmAction(stats.landingPhase === "landed")}` : "人物正在舱外探索，请先返回飞船"
@@ -674,7 +717,8 @@ export class FlightInterface {
     ));
     this.syncResume();
     reading("#flight-nearest", getBody(stats.nearest).name);
-    if (!this.walking) reading("#flight-altitude", `${number(stats.altitudeKm)} km ${getBody(stats.nearest).kind === "black-hole" ? "距阴影边缘" : "高度"}`);
+    if (!this.walking) reading("#flight-altitude", approach ? `离地 ${groundValue}${groundUnit}`
+      : `${number(stats.altitudeKm)} km ${getBody(stats.nearest).kind === "black-hole" ? "距阴影边缘" : "高度"}`);
     reading("#flight-heading", `${(Math.round(stats.heading) % 360).toString().padStart(3, "0")}°`);
     const seconds = Math.floor(stats.elapsed);
     reading("#flight-time", `${Math.floor(seconds / 60)
@@ -682,7 +726,7 @@ export class FlightInterface {
       .padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`);
     if (!this.walking) reading("#flight-status", this.paused
       ? "航行已暂停"
-      : stats.landingPhase !== "manual" ? { descending: "自动着陆 · 下降与减速", landed: "已在地表着陆 · 按 L 起飞", ascending: "起飞辅助 · 离开地表" }[stats.landingPhase]
+      : stats.landingPhase !== "manual" ? { descending: "自动着陆 · 下降与减速", landed: inputHint("已在地表着陆 · 按 L 起飞", "已停稳 · 可离舱或起飞"), ascending: "起飞辅助 · 离开地表" }[stats.landingPhase]
       : activeWarp
         ? labels[stats.warpPhase]
       : stats.collision
@@ -754,7 +798,7 @@ export class FlightInterface {
     // A legacy save can still have a crew member inside a landed TERRA.
     const helm = helmAction(landed);
     reading("#walking-hint", station
-      ? `沿引导线走到驾驶室，绕过全息桌，到前窗驾驶台 3 米内按 E ${helm}。${landed ? "TERRA 将返回地球停泊区。" : "驾驶时按 X 返回舰内步行。"}`
+      ? `沿引导线绕过全息桌，走到前窗驾驶台 3 米内${inputHint("按 E ", "点")}${helm}。${landed ? "TERRA 将返回地球停泊区。" : inputHint("驾驶时按 X 返回舰内步行。", "点「离开驾驶座」返回舰内步行。")}`
       : (active
       ? coarseInput.matches
         ? "拖动看向，按住奔跑加速。沿飞船标记返回，变绿后点「返回飞船」。"
@@ -769,7 +813,9 @@ export class FlightInterface {
     }
     if (!active) return;
     reading("#flight-system", station ? `TERRA 星舰 · ${station.zone}` : `当前位置 · ${getBody(walking?.bodyId ?? stats.nearest).name}地表`);
-    reading("#flight-status", station ? this.paused ? "星舰探索已暂停" : `${station.zone} · 驾驶台附近 E ${helm}` : this.paused ? "地表探索已暂停" : walking?.grounded ? "地表探索 · E 靠近返舱" : "地表探索 · 腾空中");
+    reading("#flight-status", station
+      ? this.paused ? "星舰探索已暂停" : `${station.zone} · 靠近驾驶台可${helm}`
+      : this.paused ? "地表探索已暂停" : walking?.grounded ? inputHint("地表探索 · 靠近后按 E 返舱", "地表探索 · 靠近飞船可返舱") : "地表探索 · 腾空中");
     const range = distance >= 1000 ? `${(distance / 1000).toFixed(2)} km` : `${distance.toFixed(1)} m`;
     reading("#flight-distance-summary", range);
     const home = `${station ? "驾驶台" : "飞船"} ${range}`;
@@ -777,7 +823,7 @@ export class FlightInterface {
     reading("#flight-speed", (walking?.speedMps ?? 0).toFixed(1));
     reading("#flight-speed-unit", "m/s");
     reading("#flight-engine", station ? "舰内行走 · 驾驶辅助接管" : "人物行走 · 飞船原地待命");
-    reading("#flight-engine-range", "空格跳跃 · Shift 奔跑");
+    reading("#flight-engine-range", inputHint("空格跳跃 · Shift 奔跑", "点「跳跃」起跳，按住「奔跑」加速"));
     const terrain = terrainName[walking?.bodyId ?? stats.nearest];
     reading("#flight-altitude", station ? `${station.zone} · 人工重力已启用`
       : !walking?.grounded ? "腾空中 · 重力持续生效"

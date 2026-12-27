@@ -3,6 +3,36 @@ import { expect, test } from "@playwright/test";
 // Exercise the real scene commands without starting a renderer or downloading sky textures.
 test.beforeEach(async ({ page }) => { await page.goto("/api/world"); });
 
+test("长按中止着陆跨过触地帧时，松手不会立即起飞", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { SolarScene } = await import("/src/planet-scene.ts");
+    const { FlightInterface } = await import("/src/flight-ui.ts");
+    const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+    const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
+    const { prepareTerrainFields } = await import("/shared/terrain-fields.mjs");
+    await prepareTerrainFields(["mann"]);
+    document.body.innerHTML = '<main class="main"></main>';
+    const ship = new ShipDynamics();
+    const scene = Object.assign(Object.create(SolarScene.prototype), { dynamics: ship });
+    const hud = new FlightInterface(() => {}, () => {});
+    Object.assign(hud, { scene, landingPhase: "descending" });
+    const button = document.querySelector<HTMLButtonElement>("#flight-land")!;
+    const press = () => button.dispatchEvent(new PointerEvent("pointerdown", { isPrimary: true, pointerType: "touch" }));
+    const release = () => button.dispatchEvent(new MouseEvent("click", { detail: 1 }));
+    press();
+    ship.placeOnSurface("mann", tidalLandingPoint("mann")!);
+    // The physics step can precede the HUD update on this exact frame.
+    const stale = scene.landFlight("descending");
+    Object.assign(hud, { landingPhase: ship.landingPhase });
+    release();
+    const afterRelease = ship.landingPhase;
+    press();
+    release();
+    return { stale, afterRelease, afterFreshTap: ship.landingPhase };
+  });
+  expect(result).toEqual({ stale: expect.stringContaining("起降状态已更新"), afterRelease: "landed", afterFreshTap: "ascending" });
+});
+
 test("跃迁准备期间离开驾驶台会取消旧指令，重新接管后可再次跃迁", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { SolarScene } = await import("/src/planet-scene.ts");

@@ -12,6 +12,23 @@ async function expectReachable(page: Page, ...selectors: string[]) {
   }), selectors), { message: "这些按钮的触控中心被遮挡" }).toEqual([]);
 }
 
+// Toasts deliberately ignore pointer events. Hit testing alone cannot tell
+// whether a player can read the controls underneath a transient notification.
+async function expectNoticeClear(page: Page) {
+  await expect.poll(() => page.locator("#toast").evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const issues = [];
+    if (!box.width || box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight)
+      issues.push("提示超出画面");
+    for (const dock of document.querySelectorAll(".ui-workspace-flight .ui-dock, .header")) {
+      const area = dock.getBoundingClientRect();
+      if (box.left < area.right && box.right > area.left && box.top < area.bottom && box.bottom > area.top)
+        issues.push(dock.className);
+    }
+    return issues;
+  }), { message: "游戏提示挡住了操控面板" }).toEqual([]);
+}
+
 test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控", async ({ page }, info) => {
   test.setTimeout(240_000);
   const mobile = info.project.name === "mobile";
@@ -31,6 +48,10 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await page.locator("#map-land").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-landed", "true", { timeout: 90_000 });
   await expect(page.locator("#loading-overlay")).toBeHidden();
+  await expect(page.locator("#toast")).toContainText(mobile ? "点「离开飞船」" : "E 离舱");
+  await expect(page.locator("#flight-distance-summary")).toHaveText("已着陆");
+  await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
+  await expectNoticeClear(page);
   await expectReachable(page, "#flight-exit", "#flight-land", "#focus-hud");
   await expect(page.locator("#flight-marker")).toBeHidden();
   await expect(page.locator(".flight-crosshair")).toBeHidden();
@@ -55,13 +76,21 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   }
   await page.locator("#flight-exit").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "walking");
+  await expect(page.locator("#toast")).toContainText(mobile ? "按住「前进」" : "WASD 行走");
+  await expectNoticeClear(page);
   if (mobile) {
     await expect(page.locator("#flight-nearest")).toHaveText("埃德蒙斯星");
     await expect(page.locator("#flight-altitude")).toContainText("红岩盆地");
-    for (const size of [{ width: 740, height: 393 }, { width: 568, height: 320 }, { width: 320, height: 724 }]) {
+    for (const size of [{ width: 740, height: 393 }, { width: 568, height: 320 }, { width: 320, height: 568 }, { width: 320, height: 724 }]) {
       await page.setViewportSize(size);
+      await expectNoticeClear(page);
       await expectReachable(page, "#flight-land", "#flight-camera", "#flight-pause",
         '[data-flight-input="KeyW"]', '[data-flight-input="Space"]', '[data-flight-input="ShiftLeft"]');
+      await expect.poll(() => page.locator("#flight-marker span").evaluate(label => {
+        const rect = label.getBoundingClientRect();
+        const dock = document.querySelector(".ui-workspace-flight .ui-dock-bottom")!.getBoundingClientRect();
+        return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.bottom < dock.top;
+      }), { message: "飞船距离必须在触控区上方完整显示" }).toBe(true);
       const readings = page.locator(".flight-instruments .ui-panel-inner :is(span,strong,small):visible");
       await expect(page.locator("#flight-altitude")).toBeVisible();
       await expect.poll(() => readings.evaluateAll(items => items
@@ -85,6 +114,9 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await expect(page.locator("#flight-land")).toBeEnabled();
   await page.locator("#flight-land").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "flight");
+  await expect(page.locator("#toast")).toContainText(mobile ? "点「起飞」" : "按 L 起飞");
+  await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
+  await expectNoticeClear(page);
   await expect(pause).toHaveText("暂停航行");
   await expect(align).toHaveAttribute("title", /请先起飞/);
   await hud.click();

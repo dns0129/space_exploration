@@ -871,15 +871,21 @@ kbd {
 .toast {
   position: absolute;
   z-index: 10;
-  top: 102px;
-  left: 50%;
-  transform: translate(-50%, -12px);
+  top: var(--notice-top, 102px);
+  left: var(--notice-center, 50%);
+  width: max-content;
+  max-width: min(480px, 92vw, var(--notice-width, 92vw));
+  transform: translate(-50%, 4px);
   background: #142332f2;
   border: 1px solid #85acc644;
   border-radius: 5px;
-  padding: 12px 18px;
+  padding: 8px 14px;
   color: #bed6e6;
   font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   letter-spacing: 1px;
   opacity: 0;
   pointer-events: none;
@@ -1475,10 +1481,8 @@ dialog h2 {
     font-size: 7px;
   }
   .toast {
-    top: 145px;
-    width: max-content;
-    max-width: 90vw;
-    font-size: 10px;
+    padding: 6px 10px;
+    letter-spacing: .4px;
   }
   .loading-overlay {
     background: radial-gradient(ellipse, #0b1620ee, #080c12dd);

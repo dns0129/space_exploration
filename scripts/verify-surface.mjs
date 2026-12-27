@@ -17,7 +17,7 @@ export async function verifySurfaceFlight(page) {
     target: "earth", camera: "chase", assist: true, elapsed: 0 };
   await page.evaluate((state) => localStorage.setItem("voyager-flight-v1", JSON.stringify(state)), initial);
   await page.getByRole("button", { name: "自由航行", exact: true }).click();
-  await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight");
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight", { timeout: 90000 });
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await expect(page.locator("#flight-resume")).toBeEnabled();
   await page.locator("#flight-resume").click();
@@ -48,10 +48,15 @@ export async function verifySurfaceFlight(page) {
   assert.deepEqual(saved.velocity, [0, 0, 0]);
   assert.equal(saved.cruiseSpeedKm, 100);
   assert.equal(saved.lowFlightSpeedMps, 133);
+  await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
+  // Limit the ascent speed for the manual cancellation and confirm that
+  // restoring the checkpoint also restores the original speed setting.
+  await slider.fill("20");
+  await expect(slider).toHaveValue("20");
   await page.locator("#flight-land").click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "ascending");
   await expect.poll(async () => Number((await page.locator("#flight-surface-altitude").textContent()).replace(/[^\d.]/g, ""))).toBeGreaterThan(20);
-  await page.locator("#flight-land").click();
+  await page.locator("#flight-land").filter({ hasText: "中止起飞" }).click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "manual");
   await page.locator("#flight-resume").click();
   await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "landed");

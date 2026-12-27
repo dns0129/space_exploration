@@ -1982,12 +1982,15 @@ export class SolarScene {
     this.resetFlightEffects(ship);
     this.flightFrameDirty = true;
   }
-  landFlight(): string | null {
+  landFlight(expectedPhase?: ShipDynamics["landingPhase"]): string | null {
     if (this.inStation) return this.switchStarshipHelm();
     if (this.walking) return "请先返回飞船，再起飞";
     if (!this.dynamics) return "飞船尚未就绪";
+    if (expectedPhase && this.dynamics.landingPhase !== expectedPhase)
+      return "起降状态已更新，请确认当前操作";
     if (!this.aboardStarship && this.dynamics.target === "earth-station" && this.dynamics.landingPhase === "manual") return this.dockStation();
     this.flightControls?.clear();
+    this.flightMetrics = 0;
     if (this.dynamics.landingPhase !== "manual" && this.dynamics.landingPhase !== "landed") {
       this.flightFrameDirty = true;
       this.dynamics.cancelLanding(); return null;
@@ -2405,6 +2408,7 @@ export class SolarScene {
   }
   private animateFlight(delta: number, time: number, frameSeconds: number) {
     const ship = this.dynamics!;
+    const previousPhase = ship.landingPhase;
     let input = this.flightControls!.read();
     if (!this.flightPaused) {
       if (this.inStation) {
@@ -2459,7 +2463,8 @@ export class SolarScene {
     this.flightTargetHandler?.({ ...tracking, target: ship.target, deceleration: ship.deceleration,
       aimX: aim.x, aimY: aim.y, steering: aim.active && !this.flightPaused,
       width: this.flightWidth, height: this.flightHeight });
-    if (this.flightMetrics > 0 && time - this.flightMetrics < 150 && !(this.flightPaused && this.flightFrameDirty))
+    if (ship.landingPhase === previousPhase && this.flightMetrics > 0
+      && time - this.flightMetrics < 150 && !(this.flightPaused && this.flightFrameDirty))
       return environment;
     this.flightMetrics = time;
     // The offset chase camera has a different azimuth; the vessel's heading

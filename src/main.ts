@@ -3,7 +3,7 @@ import "./style.css";
 import { helpGuide, showHelpGuide } from "./help-guide";
 import { watchSiteVersion } from "./site-version";
 import { replaceGameRoute } from "./game-route";
-import { FlightInterface } from "./flight-ui";
+import { FlightInterface, inputHint } from "./flight-ui";
 import { GraphicsControls } from "./graphics-controls";
 import { PanelLayout } from "./panel-layout";
 import { StarMapInterface } from "./star-map";
@@ -642,8 +642,8 @@ async function placeOnSurface(normal: SurfacePlacement["normal"]) {
     $("#canvas-host").dataset.ready = "true";
     $("#canvas-host").dataset.body = state.body;
     toast(placement.kind === "ship"
-      ? "飞船已停放在所选地表 · E 离舱，L 起飞；P 进入摄影"
-      : "人物已到达所选地表 · WASD 行走，空格跳跃；P 进入摄影");
+      ? inputHint("已停稳 · E 离舱，L 起飞，P 摄影", "已停稳 · 点「离开飞船」开始探索")
+      : inputHint("已到达地表 · WASD 行走，空格跳跃，P 摄影", "已到达地表 · 按住「前进」行走，拖动转向"));
   } catch (error) {
     if (version === requestVersion) showError(error instanceof Error ? error.message : "地表放置失败，请重试");
   }
@@ -816,7 +816,7 @@ $("#mode-flight").addEventListener("click", async () => {
       const error = flight.showBridgeEarthShot(false);
       if (error) toast(error);
       else setPhotoMode(true);
-    } else toast("驾驶已就绪：按 W 出发，鼠标指向或方向键转向（触屏可拖动）");
+    } else toast(inputHint("驾驶已就绪 · 按 W 出发，鼠标或方向键转向", "驾驶已就绪 · 按住「前进」出发，拖动转向"));
   } catch (error) {
     if (version === requestVersion)
       showError(
