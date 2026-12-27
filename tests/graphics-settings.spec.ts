@@ -218,3 +218,62 @@ test('自动画质降档期间拍照仍按所选渲染比例输出完整 PNG', a
   expect(result.saved).toEqual(result.selected);
   expect(result.resumed).toEqual(result.moving);
 });
+
+test("先降档再进入摄影，PNG 保持完整画质，拍摄和退出后的首帧恢复动态档位", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto("/site.html");
+  const result = await page.evaluate(async () => {
+    const { SolarScene } = await import("/src/planet-scene.ts");
+    const { writeGraphics, graphicsPreset } = await import("/src/graphics-settings.ts");
+    writeGraphics({ ...graphicsPreset("high"), textures: "low", antialias: 0, adaptive: true, renderScale: 0.8 });
+    // Flight and surface exploration use the same full viewport with or
+    // without the HUD. Toggling photography is not a display-size change.
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:0;width:400px;height:300px";
+    document.body.replaceChildren(host);
+    const scene = new SolarScene(host, () => {}, (message: string) => { throw Error(message); });
+    try {
+      await scene.selectBody("moon", () => {});
+      scene.setPaused(false);
+      const canvas = host.querySelector("canvas")!;
+      const profile = () => ({ size: [canvas.width, canvas.height], level: Number(canvas.dataset.lightingLevel) });
+      const nextDraw = async () => {
+        const previous = canvas.dataset.worldRenderCount;
+        for (let i = 0; i < 12; i++) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          if (canvas.dataset.worldRenderCount !== previous) return profile();
+        }
+        throw new Error("等待摄影或动态画面重绘超时");
+      };
+      const selected = profile();
+      for (let i = 0; i < 60; i++) scene.renderBudget.sample(0.18);
+      scene.applyRenderBudget();
+      const moving = profile();
+      scene.setPhotoMode(true);
+      // Observe the two draws independently of asynchronous PNG encoding.
+      const pending = scene.capturePhoto();
+      const captured = await nextDraw();
+      const resumed = await nextDraw();
+      const photo = await pending;
+      scene.setPhotoMode(false);
+      const exited = await nextDraw();
+      const bitmap = await createImageBitmap(photo);
+      const saved = [bitmap.width, bitmap.height];
+      bitmap.close();
+      return { selected, moving, captured, resumed, exited, saved, type: photo.type };
+    } finally {
+      scene.dispose();
+    }
+  });
+  expect(errors).toEqual([]);
+  expect(result.type).toBe("image/png");
+  expect(result.moving.size[0]).toBeLessThan(result.selected.size[0]);
+  expect(result.moving.size[1]).toBeLessThan(result.selected.size[1]);
+  expect(result.moving.level).toBeLessThan(result.selected.level);
+  expect(result.captured).toEqual(result.selected);
+  expect(result.saved).toEqual(result.selected.size);
+  expect(result.resumed).toEqual(result.moving);
+  expect(result.exited).toEqual(result.moving);
+});

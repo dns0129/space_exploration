@@ -7,6 +7,9 @@ export class RenderBudget {
   effectLevel = 2;
   private maximumEffectLevel = 2;
   private ceiling = 1;
+  private deviceLimit = 1;
+  private pixelLimit = 1_200_000;
+  private renderScale = 1;
   private averageMs = 16.7;
   private windowSeconds = 0;
   private healthySeconds = 0;
@@ -26,18 +29,29 @@ export class RenderBudget {
     this.effectLevel = this.maximumEffectLevel;
     this.adaptive = options?.adaptive ?? false;
     this.targetMs = 1000 / Math.min(options?.maxFps || 60, 60);
-    const renderScale = options?.renderScale ?? 1;
+    this.renderScale = options?.renderScale ?? 1;
     // When a software renderer saturates, let the slider trade some speed
     // for detail. Never lower either device's original sharpness floor.
-    this.minimumRatio = minimumRatio < 0.5 ? minimumRatio * Math.max(1, renderScale) : minimumRatio;
+    this.minimumRatio = minimumRatio < 0.5 ? minimumRatio * Math.max(1, this.renderScale) : minimumRatio;
     const ultra = quality === "ultra", high = quality === true || quality === "high" || ultra;
-    const pixelLimit = ultra ? 8_300_000 : high ? 2_100_000 : 1_200_000;
-    this.ceiling = Math.min(high ? Math.min(deviceRatio, ultra ? 2 : 1.5) : 1,
-      Math.sqrt(pixelLimit / Math.max(1, width * height)));
-    this.ceiling *= renderScale;
-    this.ratio = this.ceiling;
+    this.deviceLimit = ultra ? 2 : high ? 1.5 : 1;
+    this.pixelLimit = ultra ? 8_300_000 : high ? 2_100_000 : 1_200_000;
+    this.ratio = this.ceiling = this.selectedRatio(deviceRatio, width, height);
     this.moving = undefined;
     this.resetSamples();
+  }
+  private selectedRatio(deviceRatio: number, width: number, height: number) {
+    const dpr = this.deviceLimit === 1 ? 1 : Math.min(deviceRatio, this.deviceLimit);
+    return Math.min(dpr, Math.sqrt(this.pixelLimit / Math.max(1, width * height))) * this.renderScale;
+  }
+  /** Reframing a photo can hide the header and footer. Only the pixel cap
+   * changes. Keep the active budget and any live settings saved by rest(). */
+  resize(deviceRatio: number, width: number, height: number) {
+    const next = this.selectedRatio(deviceRatio, width, height);
+    const fit = (ratio: number) => ratio >= this.ceiling ? next : Math.min(next, ratio);
+    this.ratio = fit(this.ratio);
+    if (this.moving) this.moving.ratio = fit(this.moving.ratio);
+    this.ceiling = next;
   }
   private resetSamples() {
     this.averageMs = this.targetMs;
@@ -49,8 +63,8 @@ export class RenderBudget {
   /** A still image needs no frame budget. Never join stalls across a pause or photograph. */
   rest() {
     this.resetSamples();
+    if (this.adaptive) this.moving ??= { ratio: this.ratio, effectLevel: this.effectLevel };
     if (this.ratio >= this.ceiling && this.effectLevel === this.maximumEffectLevel) return false;
-    this.moving = { ratio: this.ratio, effectLevel: this.effectLevel };
     this.ratio = this.ceiling;
     this.effectLevel = this.maximumEffectLevel;
     return true;
@@ -61,15 +75,17 @@ export class RenderBudget {
     this.severeFrames = this.recentStall = 0;
   }
   sample(seconds: number) {
-    if (!this.adaptive || !Number.isFinite(seconds) || seconds <= 0) return false;
+    if (!this.adaptive || !Number.isFinite(seconds) || seconds < 0) return false;
     // The elapsed interval belonged to the high-resolution still image.
     // Resume the live scene immediately, without counting it as a stall.
     if (this.moving) {
+      const changed = this.moving.ratio !== this.ratio || this.moving.effectLevel !== this.effectLevel;
       this.ratio = this.moving.ratio;
       this.effectLevel = this.moving.effectLevel;
       this.moving = undefined;
-      return true;
+      return changed;
     }
+    if (seconds === 0) return false;
     if (this.holdSeconds > 0) {
       this.holdSeconds -= seconds;
       return false;

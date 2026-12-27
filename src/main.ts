@@ -140,7 +140,7 @@ let scene: SolarScene | undefined;
 let requestVersion = 0;
 let toastTimer: ReturnType<typeof setTimeout>;
 let photoReturnFocus: HTMLElement | null = null;
-let photoSaving = false;
+let pendingPhoto: { exitRequested: boolean } | undefined;
 const toast = (message: string) => {
   $("#toast").textContent = message;
   $("#toast").classList.add("visible");
@@ -219,6 +219,16 @@ function cancelPlacement() {
   updatePlacementControls();
 }
 
+// A keyboard or touch exit can arrive before the next animation frame.
+// Keep the composition (including the bridge viewpoint) until readback.
+function togglePhotoMode(restoreFocus = true) {
+  if (state.photoMode && pendingPhoto) {
+    pendingPhoto.exitRequested = true;
+    return;
+  }
+  setPhotoMode(!state.photoMode, restoreFocus);
+}
+
 function setPhotoMode(active: boolean, restoreFocus = true) {
   if (active && (!state.ready || !scene)) return;
   if (state.photoMode === active) return;
@@ -232,6 +242,8 @@ function setPhotoMode(active: boolean, restoreFocus = true) {
     $("#toast").classList.remove("visible");
   }
   lastPhotoTap = null;
+  // A forced exit on navigation or renderer failure invalidates the download.
+  if (!active) pendingPhoto = undefined;
   scene?.mapView?.cancelPick();
   state.photoMode = active;
   $(".observatory").classList.toggle("photo-mode", active);
@@ -251,10 +263,12 @@ function setPhotoMode(active: boolean, restoreFocus = true) {
 }
 
 async function savePhoto() {
-  if (!state.photoMode || !scene || photoSaving) return;
-  photoSaving = true;
+  if (!state.photoMode || !scene || pendingPhoto) return;
+  const request = { exitRequested: false };
+  pendingPhoto = request;
   try {
     const blob = await scene.capturePhoto();
+    if (pendingPhoto !== request) return;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -262,10 +276,14 @@ async function savePhoto() {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   } catch {
+    if (pendingPhoto !== request) return;
     setPhotoMode(false);
     toast("照片保存失败，请重试或使用系统截图");
   } finally {
-    photoSaving = false;
+    if (pendingPhoto === request) {
+      pendingPhoto = undefined;
+      if (request.exitRequested) setPhotoMode(false);
+    }
   }
 }
 
@@ -591,7 +609,7 @@ $("#fullscreen").addEventListener("click", async () => {
 $("#mobile-settings").addEventListener("click", () => {
   panelLayout?.toggleSettings();
 });
-$("#photo-mode").addEventListener("click", event => setPhotoMode(!state.photoMode, event.detail === 0));
+$("#photo-mode").addEventListener("click", event => togglePhotoMode(event.detail === 0));
 $("#bridge-earth-shot").addEventListener("click", async event => {
   if (!state.ready || !scene) return;
   if (!flight.active) {
@@ -669,7 +687,7 @@ $("#canvas-host").addEventListener("pointerup", (event) => {
       const time = performance.now();
       if (lastPhotoTap && time - lastPhotoTap.time < 450 && Math.hypot(event.clientX - lastPhotoTap.x, event.clientY - lastPhotoTap.y) < 32) {
         lastPhotoTap = null;
-        setPhotoMode(false);
+        togglePhotoMode();
       } else lastPhotoTap = { time, x: event.clientX, y: event.clientY };
     }
     return;
@@ -685,20 +703,20 @@ const clearCanvasPointer = (event: PointerEvent) => {
 $("#canvas-host").addEventListener("pointercancel", clearCanvasPointer);
 $("#canvas-host").addEventListener("lostpointercapture", clearCanvasPointer);
 $("#canvas-host").addEventListener("dblclick", () => {
-  if (state.photoMode) setPhotoMode(false);
+  if (state.photoMode) togglePhotoMode();
 });
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (!event.ctrlKey && !event.metaKey && !event.altKey) {
     if (event.code === "Escape" && (state.photoMode || state.placement)) {
       event.preventDefault();
-      if (state.photoMode) setPhotoMode(false);
+      if (state.photoMode) togglePhotoMode();
       else cancelPlacement();
       return;
     }
     if (event.code === "KeyP" && !event.repeat && !(event.target instanceof Element && event.target.closest("input,select,textarea,dialog"))) {
       event.preventDefault();
-      setPhotoMode(!state.photoMode);
+      togglePhotoMode();
       return;
     }
     if (state.photoMode && (event.code === "KeyH" || event.code === "Tab")) {

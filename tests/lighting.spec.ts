@@ -25,9 +25,16 @@ test("先降低效果成本，持续超预算才降低画布分辨率，静止�
   for (let i = 0; i < 180; i++) budget.sample(0.03);
   expect(budget.effectLevel).toBe(0);
   expect(budget.ratio).toBeLessThan(1);
+  const liveRatio = budget.ratio;
   budget.rest();
   expect(budget.ratio).toBe(1);
   expect(budget.effectLevel).toBe(2);
+  // The still is excluded from timing. Movement resumes at the prior budget.
+  budget.sample(0.9);
+  expect(budget.effectLevel).toBe(0);
+  expect(budget.ratio).toBe(liveRatio);
+  // A fresh preset starts from full resolution and lowers effects first.
+  budget.configure("ultra", 1, 800, 600, 0.5, { renderScale: 1, maxFps: 60, adaptive: true, preset: "ultra" });
   budget.sample(0.9);
   budget.sample(0.9);
   budget.sample(0.9);

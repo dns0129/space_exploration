@@ -69,6 +69,43 @@ test("an isolated stall, a pause or a texture upload cannot complete a previous 
   assert(budget.ratio < 1);
 });
 
+test("photo framing, resizing and a zero-time first frame preserve a reduced live budget", () => {
+  const budget = configure();
+  budget.sample(1);
+  budget.sample(1);
+  const live = budget.ratio;
+  assert(live < 1);
+  budget.resize(1, 1440, 1050);
+  assert.equal(budget.ratio, live);
+  assert.equal(budget.effectLevel, 0);
+  assert(budget.rest());
+  budget.resize(2, 1200, 900);
+  assert.equal(budget.ratio, Math.sqrt(2_100_000 / (1200 * 900)));
+  assert.equal(budget.effectLevel, 1);
+  assert(budget.sample(0));
+  assert.equal(budget.ratio, live);
+  assert.equal(budget.effectLevel, 0);
+  assert.equal(budget.sample(0), false);
+  const fixed = configure(graphicsPreset("high"));
+  fixed.resize(2, 1200, 900);
+  assert.equal(fixed.ratio, Math.sqrt(2_100_000 / (1200 * 900)));
+  fixed.resize(1, 1440, 960);
+  assert.equal(fixed.ratio, 1);
+});
+
+test("an already full-resolution still never counts as a live software stall", () => {
+  const budget = configure();
+  assert.equal(budget.rest(), false);
+  assert.equal(budget.rest(), false);
+  assert.equal(budget.sample(1), false);
+  assert.equal(budget.sample(1 / 60), false);
+  assert.equal(budget.sample(0.6), false);
+  assert.equal(budget.effectLevel, 1);
+  assert.equal(budget.ratio, 1);
+  assert.equal(budget.sample(0.6), true);
+  assert(budget.ratio < 1);
+});
+
 test("a quick browser callback between expensive frames cannot hide sustained stalls", () => {
   const software = configure();
   assert.equal(software.sample(1), false);

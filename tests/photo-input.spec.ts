@@ -1,4 +1,36 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { PNG } from "pngjs";
+
+test("保存后立即退出摄影仍下载刚才的全屏构图，随后正常恢复界面", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 640, height: 480 });
+  await page.addInitScript(() => localStorage.setItem("voyager-graphics-v2",
+    JSON.stringify({ preset: "standard", baseQuality: "standard" })));
+  await page.goto("/#planet=moon");
+  await expect(page.locator('#canvas-host[data-ready="true"]')).toBeVisible();
+  const canvas = page.locator("#canvas-host canvas");
+  const size = () => canvas.evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
+  const normal = await size();
+  await page.keyboard.press("p");
+  await expect(page.locator("#photo-mode")).toHaveAttribute("aria-pressed", "true");
+  const framed = await size();
+  expect(framed).not.toEqual(normal);
+  const download = page.waitForEvent("download");
+  // The user can press both keys between two slow frames. The download must
+  // read back the photo before restoring the smaller observation viewport.
+  await page.evaluate(() => {
+    for (const code of ["Enter", "Escape"])
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown",
+        { code, key: code, bubbles: true, cancelable: true }));
+  });
+  const file = await download;
+  const photo = PNG.sync.read(await readFile((await file.path())!));
+  expect([photo.width, photo.height]).toEqual(framed);
+  await expect(page.locator("#photo-mode")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".header")).toBeVisible();
+  await expect.poll(size).toEqual(normal);
+});
 
 async function doubleTap(page: Page, point: { x: number; y: number }) {
   // Queue both real touch sequences together so slow GPU frames don't split the gesture.

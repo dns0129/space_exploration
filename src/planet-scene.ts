@@ -486,6 +486,7 @@ export class SolarScene {
   private flightTargetHandler?: (stats: FlightTrackingStats) => void;
   private flightWidth = 1;
   private flightHeight = 1;
+  private displayRatio = 0;
   private readonly flightRelative = new THREE.Vector3();
   private readonly streamDirection = new THREE.Vector3();
   private readonly flightForward = new THREE.Vector3();
@@ -1232,6 +1233,10 @@ export class SolarScene {
   private readonly resize = () => {
     if (this.destroyed) return;
     const { width, height } = this.container.getBoundingClientRect();
+    const first = !this.displayRatio;
+    const resized = width !== this.flightWidth || height !== this.flightHeight
+      || this.displayRatio !== window.devicePixelRatio;
+    this.displayRatio = window.devicePixelRatio;
     this.flightWidth = width;
     this.flightHeight = height;
     this.camera.aspect = width / Math.max(height, 1);
@@ -1245,10 +1250,15 @@ export class SolarScene {
       }
     }
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    if (resized) this.renderer.setSize(width, height);
     this.starMap?.resize(width, height);
     this.stationInterior?.resize(width, height);
-    this.configureRenderBudget();
+    if (first) this.configureRenderBudget();
+    else if (resized) {
+      this.renderBudget.resize(this.displayRatio, width, height);
+      this.applyRenderBudget();
+    }
+    this.flightFrameDirty = true;
     if (this.flying && this.flightPaused) this.updateFlightCamera(1);
   };
 
@@ -2233,6 +2243,14 @@ export class SolarScene {
     this.surfaceMapBody = bodyId;
   }
 
+  /** Both the bridge windows and the shuttle see the same outer atmosphere.
+   * The hull still receives the local stellar sample, including eclipses. */
+  private updateOrbitalSky(ship: ShipDynamics, environment: FlightEnvironment) {
+    const body = ship.systemId === "black-hole" ? this.flightModelById.get(environment.body.id) : undefined;
+    this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples,
+      body && this.orbitalLightCache.get(body)?.samples[0]);
+  }
+
   private updateFlightCamera(blend: number, environment = this.dynamics!.environment) {
     const ship = this.dynamics!;
     if (this.bridgeView) {
@@ -2257,7 +2275,7 @@ export class SolarScene {
         this.spaceScene.add(this.surfaceScene.sky, this.flightLight.mesh, this.flightSun);
       this.updateSpaceWorld(environment);
       this.updateStellarSources(ship);
-      this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples);
+      this.updateOrbitalSky(ship, environment);
       this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
       interior.configureLighting(lightingQuality(this.quality, this.compactTextures, this.renderBudget.effectLevel, this.graphics));
       interior.updateLighting(this.stellarSamples, this.stationSpaceRotation,
@@ -2427,11 +2445,7 @@ export class SolarScene {
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
     if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
       this.walking ? this.walker : undefined, environment, this.stellarSamples, parked);
-    else {
-      const body = ship.systemId === "black-hole" ? this.flightModelById.get(environment.body.id) : undefined;
-      this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples,
-        body && this.orbitalLightCache.get(body)?.samples[0]);
-    }
+    else this.updateOrbitalSky(ship, environment);
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);
     this.ship.gear.visible = ship.landingPhase !== "manual" || (environment.profile.solid && environment.groundAltitudeKm < 1);

@@ -89,3 +89,62 @@ test("跨越暗渊行星轨道大气切换点时，日照面和逆光边缘都�
     expect(view.mean, label).toBeLessThan(.6);
   }
 });
+
+test("星舰驾驶室窗景在米勒星大气交界处沿用轨道光向和遮挡", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/site.html");
+  const samples = await page.evaluate(async () => {
+    const THREE = await import("/node_modules/.vite/deps/three.js");
+    const { SolarScene } = await import("/src/planet-scene.ts");
+    const { world } = await import("/shared/flight-state.mjs");
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:0;width:320px;height:180px";
+    document.body.replaceChildren(host);
+    const scene = new SolarScene(host, () => {}, (message: string) => { throw Error(message); });
+    try {
+      await scene.enterFlight("miller", world, () => {});
+      cancelAnimationFrame(scene.frame);
+      scene.setFlightPaused(true);
+      const body = world.bodies.find(b => b.id === "miller");
+      const source = world.bodies.find(b => b.id === "gargantua");
+      const center = new THREE.Vector3().fromArray(body.position);
+      const sun = new THREE.Vector3().fromArray(source.position).sub(center).normalize();
+      const radius = body.radius + 4 * body.atmosphereKm / world.unitsKm;
+      // Aim at a partial eclipse. The hull sees the disk grazed by Miller,
+      // whereas the atmospheric shell uses the unoccluded planet-centred light.
+      const elevation = -Math.acos(body.radius / radius) + .02;
+      const up = new THREE.Vector3(0, 1, 0).projectOnPlane(sun).normalize()
+        .addScaledVector(sun, Math.tan(elevation)).normalize();
+      const orientation = new THREE.Quaternion().setFromRotationMatrix(
+        new THREE.Matrix4().lookAt(new THREE.Vector3(), sun, up));
+      const sample = (deltaKm: number) => {
+        const restored = scene.restoreFlight({ version: 2, worldLayoutVersion: world.layoutVersion,
+          systemId: "black-hole", target: "miller", camera: "cockpit", assist: true, elapsed: 0,
+          position: center.clone().addScaledVector(up, radius + deltaKm / world.unitsKm).toArray(),
+          orientation: orientation.toArray(), velocity: [0, 0, 0],
+          stationVisit: { bodyId: "earth-station", vessel: true, piloting: true,
+            positionM: [0, 0, -36], yaw: 0, pitch: 0, camera: "first" } });
+        if (!restored || !scene.pilotingStarship || !scene.bridgeView) throw Error("未恢复星舰驾驶室视角");
+        const shell = scene.flightModelById.get("miller").layers.atmosphere;
+        const sky = scene.surfaceScene.sky;
+        const drawn = sky.visible ? sky : shell.children[0];
+        let windowDraw = false;
+        drawn.onBeforeRender = (renderer: any) => { windowDraw = renderer.getScissorTest(); };
+        scene.renderFlightWorld(scene.dynamics.environment);
+        const uniforms = drawn.material.uniforms;
+        return { shell: shell.visible, sky: sky.visible, windowDraw, hull: scene.flightLight.illumination,
+          directionError: (sky.visible ? uniforms.sun : uniforms.sunDirection).value.distanceTo(sun),
+          visibility: uniforms.stellarVisibility.value, glError: scene.renderer.getContext().getError() };
+      };
+      return [sample(.0005), sample(-.0005)];
+    } finally { scene.dispose(); }
+  });
+  expect(samples.map(s => [s.shell, s.sky])).toEqual([[true, false], [false, true]]);
+  for (const sample of samples) {
+    expect(sample).toMatchObject({ windowDraw: true, glError: 0 });
+    expect(sample.hull).toBeGreaterThan(.2);
+    expect(sample.hull).toBeLessThan(.8);
+    expect(sample.directionError).toBeLessThan(1e-6);
+    expect(sample.visibility).toBeCloseTo(1, 6);
+  }
+});
