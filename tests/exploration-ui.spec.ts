@@ -56,8 +56,18 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await page.locator("#flight-exit").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "walking");
   if (mobile) {
-    await expectReachable(page, '#flight-land', '[data-flight-input="KeyW"]',
-      '[data-flight-input="Space"]', '[data-flight-input="ShiftLeft"]');
+    await expect(page.locator("#flight-nearest")).toHaveText("埃德蒙斯星");
+    await expect(page.locator("#flight-altitude")).toContainText("红岩盆地");
+    for (const size of [{ width: 740, height: 393 }, { width: 568, height: 320 }, { width: 320, height: 724 }]) {
+      await page.setViewportSize(size);
+      await expectReachable(page, "#flight-land", "#flight-camera", "#flight-pause",
+        '[data-flight-input="KeyW"]', '[data-flight-input="Space"]', '[data-flight-input="ShiftLeft"]');
+      const readings = page.locator(".flight-instruments .ui-panel-inner :is(span,strong,small):visible");
+      await expect(page.locator("#flight-altitude")).toBeVisible();
+      await expect.poll(() => readings.evaluateAll(items => items
+        .filter(item => item.scrollWidth > item.clientWidth + 1)
+        .map(item => item.textContent)), { message: "窄屏仪表文字被截断" }).toEqual([]);
+    }
   }
   await expect(pause).toHaveText("暂停探索");
   await expect(align).toHaveAttribute("title", /请先返回飞船/);

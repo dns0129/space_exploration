@@ -353,7 +353,7 @@
 .observatory .ui-workspace .flight-key-guide { display: none !important; }
 
 /* Keep numeric readouts aligned when units and engine modes change. */
-.ui-dock-bottom .flight-instruments { gap: 0; }
+.ui-dock-bottom .flight-instruments { gap: 0; container: instruments / inline-size; }
 .flight-instruments .instrument-en { font-style: normal; }
 .flight-instruments .ui-panel-inner {
   display: grid;
@@ -412,7 +412,7 @@
   -webkit-user-select: none;
 }
 .observatory .flight-touch button[data-flight-input^="Arrow"] { font-size: 18px; }
-.observatory .flight-touch :is([data-flight-input="KeyW"],[data-flight-input="ShiftLeft"]) { background: #164961ee; border-color: #8de0f683; }
+.observatory .flight-touch button:is([data-flight-input="KeyW"],[data-flight-input="ShiftLeft"]) { background: #164961ee; border-color: #8de0f683; }
 .observatory .flight-touch button[data-flight-input="Space"] { background: #4b3429ee; border-color: #f6b37e7c; color: #ffe4c4; }
 .observatory .flight-touch button[data-flight-input].held { background: var(--ui-accent); color: #081224; border-color: #ddfaff; }
 
@@ -583,7 +583,6 @@
   .ui-workspace .surface-placement:has(#place-ship:enabled) { order: -1; }
 }
 @media (max-width: 490px) {
-  .flight-instruments .instrument-en { display: none; }
   .observatory .control-panel .ui-panel-inner { gap: 6px 12px; }
   .control-panel :is(.views,.layers) { grid-column: 1 / -1; }
   .control-panel .views .control-label, .control-panel .layers .control-label { display: none; }
@@ -639,6 +638,21 @@
 @media (max-height: 660px) and (min-width: 801px) {
   .observatory .interaction-hint { display: none; }
   .ui-workspace-observe .surface-placement:has(#place-ship:enabled) { order: -1; }
+}
+/* The landscape touch pad can leave less space for instruments than portrait. */
+@container instruments (max-width: 490px) {
+  .flight-instruments .instrument-en { display: none; }
+}
+@container instruments (max-width: 330px) {
+  .observatory .ui-workspace-flight .flight-instruments .ui-panel-inner {
+    grid-template-columns: minmax(0,1fr) minmax(0,1.65fr) minmax(0,.75fr);
+    column-gap: 4px;
+    padding-inline: 6px;
+  }
+  .flight-instruments .ui-panel-inner > div:not(:first-child) { padding-left: 5px; }
+}
+@container instruments (max-width: 280px) {
+  .observatory .flight-instruments strong { font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-panel-body, .ui-panel-inner, .ui-panel-chevron { transition: none !important; }
