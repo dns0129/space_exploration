@@ -82,11 +82,32 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   if (mobile) {
     await expect(page.locator("#flight-nearest")).toHaveText("埃德蒙斯星");
     await expect(page.locator("#flight-altitude")).toContainText("红岩盆地");
-    for (const size of [{ width: 740, height: 393 }, { width: 568, height: 320 }, { width: 320, height: 568 }, { width: 320, height: 724 }]) {
+    const viewports = [[740, 393], [568, 320], [530, 320], [844, 390], [915, 412], [320, 568], [320, 724]];
+    const padsToggle = page.locator('[data-panel="touch"] > .ui-panel-toggle');
+    for (const [width, height] of viewports) {
+      const size = { width, height };
       await page.setViewportSize(size);
       await expectNoticeClear(page);
       await expectReachable(page, "#flight-land", "#flight-camera", "#flight-pause",
         '[data-flight-input="KeyW"]', '[data-flight-input="Space"]', '[data-flight-input="ShiftLeft"]');
+      if (width > height) {
+        await expectReachable(page, '[data-panel="touch"] > .ui-panel-toggle',
+          '[data-panel="instruments"] > .ui-panel-toggle', '[data-flight-input="ArrowRight"]');
+        await expect.poll(() => page.evaluate(() => {
+          const left = document.querySelector(".flight-thrust-pad")!.getBoundingClientRect();
+          const right = document.querySelector(".flight-steer-pad")!.getBoundingClientRect();
+          const bar = document.querySelector(".flight-instruments")!.getBoundingClientRect();
+          // At the default chase angle the boots reach 82% of the frame.
+          return left.right < bar.left && right.left > bar.right && bar.top >= innerHeight * .82;
+        }), { message: "横屏时方向键和仪表应留出角色脚下的地表" }).toBe(true);
+      }
+      if (width === 568) {
+        await padsToggle.tap();
+        await expect(page.locator('[data-flight-input="KeyW"]')).toBeHidden();
+        await expect(page.locator('[data-flight-input="ArrowUp"]')).toBeHidden();
+        await padsToggle.tap();
+        await expectReachable(page, '[data-flight-input="KeyW"]', '[data-flight-input="ArrowUp"]');
+      }
       await expect.poll(() => page.locator("#flight-marker span").evaluate(label => {
         const rect = label.getBoundingClientRect();
         const dock = document.querySelector(".ui-workspace-flight .ui-dock-bottom")!.getBoundingClientRect();
@@ -94,9 +115,14 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
       }), { message: "飞船距离必须在触控区上方完整显示" }).toBe(true);
       const readings = page.locator(".flight-instruments .ui-panel-inner :is(span,strong,small):visible");
       await expect(page.locator("#flight-altitude")).toBeVisible();
-      await expect.poll(() => readings.evaluateAll(items => items
-        .filter(item => item.scrollWidth > item.clientWidth + 1)
-        .map(item => item.textContent)), { message: "窄屏仪表文字被截断" }).toEqual([]);
+      await expect.poll(() => readings.evaluateAll(items => items.filter(item => {
+        // A fraction of a CSS pixel is enough to replace a whole CJK glyph
+        // with an ellipsis, even when rounded scrollWidth and clientWidth agree.
+        const range = document.createRange();
+        range.selectNodeContents(item);
+        return item.scrollWidth > item.clientWidth ||
+          range.getBoundingClientRect().width > item.getBoundingClientRect().width;
+      }).map(item => item.textContent)), { message: "窄屏仪表文字被截断" }).toEqual([]);
     }
   }
   await expect(pause).toHaveText("暂停探索");
