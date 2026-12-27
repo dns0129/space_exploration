@@ -12,6 +12,23 @@ async function expectReachable(page: Page, ...selectors: string[]) {
   }), selectors), { message: "这些按钮的触控中心被遮挡" }).toEqual([]);
 }
 
+// A whole row can fit its own grid while the dock clips the bottom of a glyph.
+async function expectSurfaceReadings(page: Page, walking: boolean) {
+  const ids = ["walking-planet", "walking-gravity", "walking-gravity-relative",
+    ...(walking ? ["walking-speed", "walking-grounded", "walking-distance"] : ["flight-exit"])];
+  await expect.poll(() => page.locator("#walking-panel").evaluate((panel, readings) => {
+    const dock = panel.closest(".ui-dock")!.getBoundingClientRect();
+    return readings.filter(id => {
+      const item = document.getElementById(id)!;
+      const range = document.createRange();
+      range.selectNodeContents(item);
+      const rect = id === "flight-exit" ? item.getBoundingClientRect() : range.getBoundingClientRect();
+      return !rect.height || rect.top < dock.top || rect.bottom > dock.bottom ||
+        rect.left < dock.left || rect.right > dock.right;
+    });
+  }, ids), { message: "竖屏探索仪表首屏读数必须完整显示" }).toEqual([]);
+}
+
 // Toasts deliberately ignore pointer events. Hit testing alone cannot tell
 // whether a player can read the controls underneath a transient notification.
 async function expectNoticeClear(page: Page) {
@@ -53,6 +70,7 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
   await expectNoticeClear(page);
   await expectReachable(page, "#flight-exit", "#flight-land", "#focus-hud");
+  if (mobile) await expectSurfaceReadings(page, false);
   await expect(page.locator("#flight-marker")).toBeHidden();
   await expect(page.locator(".flight-crosshair")).toBeHidden();
 
@@ -124,6 +142,15 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
           range.getBoundingClientRect().width > item.getBoundingClientRect().width;
       }).map(item => item.textContent)), { message: "窄屏仪表文字被截断" }).toEqual([]);
     }
+    // Return to the full HUD on a tall phone, then restore the folded panel
+    // and compact mode used for the boarding checks below.
+    await page.setViewportSize({ width: 412, height: 915 });
+    await hud.click();
+    await toggle.click();
+    await expect(page.locator("#walking-planet")).toContainText("埃德蒙斯星");
+    await expectSurfaceReadings(page, true);
+    await toggle.click();
+    await hud.click();
   }
   await expect(pause).toHaveText("暂停探索");
   await expect(align).toHaveAttribute("title", /请先返回飞船/);
