@@ -40,7 +40,7 @@ test("卫星有独立观测模型、信息和锁定导航，可跃迁到月球",
 });
 
 test("近地太空档推进和减速脉冲可见，暂停时键盘不会启动跃迁", async ({ page }, info) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const world = await (await page.request.get("/api/world")).json();
   const earth = world.bodies.find((body: any) => body.id === "earth");
   await page.request.get("/api/flight/save");
@@ -50,8 +50,27 @@ test("近地太空档推进和减速脉冲可见，暂停时键盘不会启动�
   } })).ok()).toBe(true);
   await page.goto("/#planet=earth");
   await expect(page.locator("#canvas-host")).toHaveAttribute("data-ready", "true");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const terrain = /\/terrain\/[^/]+\.json$/;
+  await page.route(terrain, async route => { await gate; await route.continue(); });
+  const started = page.waitForRequest(terrain);
   await page.locator("#mode-flight").click();
-  await expect(page.locator("#loading-overlay")).toBeHidden();
+  try {
+    await started;
+    await expect(page.locator("#loading-overlay")).toBeVisible();
+    const count = await page.locator("canvas").evaluate(async canvas => {
+      const before = Number(canvas.dataset.worldRenderCount);
+      for (let i = 0; i < 4; ++i) await new Promise(requestAnimationFrame);
+      return [before, Number(canvas.dataset.worldRenderCount)];
+    });
+    expect(count[0]).toBeGreaterThan(0);
+    expect(count[1]).toBe(count[0]);
+  } finally {
+    release();
+    await page.unroute(terrain);
+  }
+  await expect(page.locator("#loading-overlay")).toBeHidden({ timeout: 60_000 });
   await page.getByRole("combobox", { name: "航行画质" }).selectOption("standard");
   await page.locator("#flight-resume").click();
   // At 50 km the current engine uses the ordinary space preset, even in air.

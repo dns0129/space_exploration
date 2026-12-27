@@ -511,6 +511,16 @@ export class SolarScene {
   private frame = 0;
   private destroyed = false;
   private hidden = document.hidden;
+  private loadingView = false;
+
+  /** Retain the last frame behind the loader. Resource requests can progress
+   * without competing with unrelated draws or advancing the previous view. */
+  setLoadingView(active: boolean) {
+    if (this.loadingView === active) return;
+    this.loadingView = active;
+    this.lastTime = 0;
+    this.frameLimiter.reset();
+  }
   private readonly visibilityHandler = () => {
     this.hidden = document.hidden;
     if (this.hidden && this.photoCapture) {
@@ -718,7 +728,8 @@ export class SolarScene {
       "aria-label",
       `交互式 3D ${model.body.name}：拖动旋转视角，滚轮或双指缩放`,
     );
-    this.renderer.compile(this.spaceScene, this.camera);
+    // Rendering compiles visible materials. A separate compile(scene) also
+    // traverses hidden flight models and compiles the wrong target variants.
     this.renderObservation();
     onProgress(100);
     if (!this.frame) this.animate(0);
@@ -1505,6 +1516,7 @@ export class SolarScene {
   private readonly animate = (time: number) => {
     if (this.destroyed || this.hidden) return;
     this.frame = requestAnimationFrame(this.animate);
+    if (this.loadingView && !this.photoCapture) return;
     if (!this.frameLimiter.accepts(time, this.graphics.maxFps, !!this.photoCapture || this.flightFrameDirty)) return;
     const frameSeconds = this.lastTime ? Math.max(0, (time - this.lastTime) / 1000) : 0;
     const delta = Math.min(frameSeconds, 0.25);
@@ -1682,9 +1694,6 @@ export class SolarScene {
     );
     const environment = dynamics.environment;
     this.updateFlightCamera(1, environment);
-    const scene = this.renderPolicy.mode === "surface" ? this.surfaceWorldScene : this.spaceScene;
-    const renderCamera = this.renderPolicy.mode === "surface" ? this.localRenderCamera : this.camera;
-    this.renderer.compile(scene, renderCamera);
     this.renderFlightWorld(environment);
     this.recordFlightRender();
     onProgress(100);

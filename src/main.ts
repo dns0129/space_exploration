@@ -296,6 +296,7 @@ function selectView(view: View) {
 
 function setControlsReady(ready: boolean) {
   state.ready = ready;
+  scene?.setLoadingView(!ready);
   document
     .querySelectorAll<HTMLButtonElement | HTMLSelectElement>(".scene-control")
     .forEach((element) => {
@@ -470,6 +471,7 @@ async function start(id: BodyId = state.body, navigationOnly = false) {
       showError,
     );
     if (initialScene) {
+      scene.setLoadingView(true);
       $<HTMLSelectElement>("#quality").value = scene.getQuality();
       $<HTMLSelectElement>("#flight-quality").value = scene.getQuality();
     }
