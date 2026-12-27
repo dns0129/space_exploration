@@ -81,7 +81,7 @@ def publish(key, rgba):
         records[path.name] = {
             "source": "scripts/generate-gargantua-textures.cpp",
             "credit": "Voyager project original procedural artwork (2026)",
-            "license": "CC0-1.0",
+            "license": "Project original artwork",
             "kind": "concept",
             "changes": DESCRIPTIONS[key],
             "processing": f"{resolution}, JPEG quality {JPEG_QUALITY}, chroma 4:2:0",

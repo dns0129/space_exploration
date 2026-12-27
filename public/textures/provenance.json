@@ -1026,7 +1026,7 @@
   "miller-8k.jpg": {
     "source": "scripts/generate-gargantua-textures.cpp",
     "credit": "Voyager project original procedural artwork (2026)",
-    "license": "CC0-1.0",
+    "license": "Project original artwork",
     "kind": "concept",
     "changes": "Sand banks, tidal fronts and advected foam tracers in a shallow ocean",
     "processing": "Native spherical 8K, JPEG quality 83, chroma 4:2:0",
@@ -1037,7 +1037,7 @@
   "miller-4k.jpg": {
     "source": "scripts/generate-gargantua-textures.cpp",
     "credit": "Voyager project original procedural artwork (2026)",
-    "license": "CC0-1.0",
+    "license": "Project original artwork",
     "kind": "concept",
     "changes": "Sand banks, tidal fronts and advected foam tracers in a shallow ocean",
     "processing": "Lanczos-filtered 4K from uncompressed 8K, JPEG quality 83, chroma 4:2:0",
@@ -1048,7 +1048,7 @@
   "mann-8k.jpg": {
     "source": "scripts/generate-gargantua-textures.cpp",
     "credit": "Voyager project original procedural artwork (2026)",
-    "license": "CC0-1.0",
+    "license": "Project original artwork",
     "kind": "concept",
     "changes": "Exposed blue ice, pressure fractures and snow-covered bedrock",
     "processing": "Native spherical 8K, JPEG quality 83, chroma 4:2:0",
@@ -1059,7 +1059,7 @@
   "mann-4k.jpg": {
     "source": "scripts/generate-gargantua-textures.cpp",
     "credit": "Voyager project original procedural artwork (2026)",
-    "license": "CC0-1.0",
+    "license": "Project original artwork",
     "kind": "concept",
     "changes": "Exposed blue ice, pressure fractures and snow-covered bedrock",
     "processing": "Lanczos-filtered 4K from uncompressed 8K, JPEG quality 83, chroma 4:2:0",
@@ -1070,7 +1070,7 @@
   "edmunds-8k.jpg": {
     "source": "scripts/generate-gargantua-textures.cpp",
     "credit": "Voyager project original procedural artwork (2026)",
-    "license": "CC0-1.0",
+    "license": "Project original artwork",
     "kind": "concept",
     "changes": "Sedimentary basins, erosion channels, oxidized mesas and pale dunes",
     "processing": "Native spherical 8K, JPEG quality 83, chroma 4:2:0",
@@ -1081,7 +1081,7 @@
   "edmunds-4k.jpg": {
     "source": "scripts/generate-gargantua-textures.cpp",
     "credit": "Voyager project original procedural artwork (2026)",
-    "license": "CC0-1.0",
+    "license": "Project original artwork",
     "kind": "concept",
     "changes": "Sedimentary basins, erosion channels, oxidized mesas and pale dunes",
     "processing": "Lanczos-filtered 4K from uncompressed 8K, JPEG quality 83, chroma 4:2:0",
