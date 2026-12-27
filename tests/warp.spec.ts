@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { PNG } from "pngjs";
 import { setObservationSettings } from "./observation-helpers";
+import { warp } from "./warp-helpers";
 
 test("4K 银河实际渲染，真实距离与键盘跃迁、暂停、中止和存档一致", async ({ page }, info) => {
   test.setTimeout(150000);
@@ -42,11 +43,10 @@ test("4K 银河实际渲染，真实距离与键盘跃迁、暂停、中止和�
   await page.getByRole("combobox", { name: "航行画质" }).selectOption("standard");
   await page.locator('button[data-body="mars"]').click();
   await expect(page.locator("#flight-distance-unit")).toHaveText("AU");
-  await page.keyboard.press("j");
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "charging");
-  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "transit", { timeout: 30000 });
+  await warp(page, "keyboard", "transit");
   await page.getByRole("button", { name: "暂停航行", exact: true }).click();
   await expect(page.locator("#flight-status")).toHaveText("航行已暂停");
+  await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "transit");
   const distance = await page.locator("#flight-distance").innerText();
   const progress = await page.locator("#warp-progress").getAttribute("style");
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));

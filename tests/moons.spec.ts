@@ -68,9 +68,11 @@ test("近地太空档推进和减速脉冲可见，暂停时键盘不会启动�
     expect(count[1]).toBe(count[0]);
   } finally {
     release();
-    await page.unroute(terrain);
   }
   await expect(page.locator("#loading-overlay")).toBeHidden({ timeout: 60_000 });
+  // Keep the resolved gate in place until all parallel terrain requests have
+  // been delivered, including requests already in transit at release time.
+  await page.unrouteAll({ behavior: "wait" });
   await page.getByRole("combobox", { name: "航行画质" }).selectOption("standard");
   await page.locator("#flight-resume").click();
   // At 50 km the current engine uses the ordinary space preset, even in air.

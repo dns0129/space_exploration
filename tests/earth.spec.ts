@@ -17,6 +17,14 @@ test("地球实际渲染，观察控制和图层工作正常", async ({ page }, 
   );
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await expect(page.locator("#altitude")).not.toContainText("—");
+  // Portrait framing fits the entire globe in the available width. Use the
+  // actual stage below the header, independent of the reported HUD altitude.
+  const framing = await page.locator("#canvas-host").evaluate(host => {
+    const { width, height } = host.getBoundingClientRect();
+    return Math.max(1, 1.09 * height / width);
+  });
+  const overviewKm = 6371 * (Math.hypot(0.3, 3.9) * framing - 1);
+  const nightKm = 6371 * (Math.hypot(3.6, 0.45, -1.2) * framing - 1);
   await expect(page.getByRole("heading", { name: "地球 EARTH" })).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "太阳系天体" }).locator("button[data-body]:visible"),
@@ -84,7 +92,7 @@ test("地球实际渲染，观察控制和图层工作正常", async ({ page }, 
       Math.abs(
         Number(
           (await page.locator("#altitude").innerText()).replace(/[^0-9]/g, ""),
-        ) - 18_021,
+        ) - nightKm,
       ),
     )
     .toBeLessThan(200);
@@ -120,7 +128,7 @@ test("地球实际渲染，观察控制和图层工作正常", async ({ page }, 
       Math.abs(
         Number(
           (await page.locator("#altitude").innerText()).replace(/[^0-9]/g, ""),
-        ) - 18_549,
+        ) - overviewKm,
       ),
     )
     .toBeLessThan(100);

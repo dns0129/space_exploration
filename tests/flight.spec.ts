@@ -165,12 +165,11 @@ test("可在九个天体附近驾驶，刷新后恢复目的地、视角和位�
   await page.getByRole("button", { name: "保存航行", exact: true }).click();
   await expect(page.locator("#flight-storage")).toHaveText("已保存 · 服务端");
   const saved = await (await page.request.get("/api/flight/save")).json();
-  await page.reload();
-  await expect(page.locator("#canvas-host")).toHaveAttribute(
-    "data-ready",
-    "true",
-  );
-  await page.getByRole("button", { name: "自由航行", exact: true }).click();
+  await expect(page).toHaveURL(/[?&]mode=flight(?:&|#|$)/);
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight", { timeout: 90000 });
+  await expect(page.locator("#loading-overlay")).toBeHidden();
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-ready", "true");
   await expect(
     page.getByRole("button", { name: "恢复存档", exact: true }),
   ).toBeEnabled();

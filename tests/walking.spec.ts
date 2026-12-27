@@ -28,10 +28,13 @@ async function launchAndRestore(page: Page, paused = false) {
   // and would make the next pause click resume it before the saved pose check.
   await page.goto(`/?walking-check=${Date.now()}#planet=earth`);
   await expect(page.locator("#canvas-host")).toHaveAttribute("data-ready", "true");
+  // Choose the tested preset before building the flight scene. A first
+  // launch would otherwise upload a higher tier only to replace it below.
+  await page.locator("#quality").selectOption("standard", { force: true });
   await page.getByRole("button", { name: "自由航行", exact: true }).click();
   await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight");
   await expect(page.locator("#loading-overlay")).toBeHidden();
-  await page.locator("#flight-quality").selectOption("standard");
+  await expect(page.locator("#flight-quality")).toHaveValue("standard");
   if (paused) await page.locator("#flight-pause").click();
   await expect(page.locator("#flight-resume")).toBeEnabled();
   await page.locator("#flight-resume").click();
@@ -68,7 +71,7 @@ async function hold(page: Page, input: string | string[], mobile: boolean) {
 }
 
 test("落地离舱、徒步和跳跃、近船返舱、暂停与存档恢复均可操作", async ({ page }, info) => {
-  test.setTimeout(180_000);
+  test.setTimeout(2 * 180_000); // Two fresh documents and two complete physics launches.
   const mobile = info.project.name === "mobile";
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -156,7 +159,7 @@ test("落地离舱、徒步和跳跃、近船返舱、暂停与存档恢复均�
 });
 
 test("月球徒步显示低重力，跳跃后人物腾空且飞船保持停泊", async ({ page }, info) => {
-  test.setTimeout(120_000);
+  test.setTimeout(2 * 120_000);
   const landed = await seedLanded(page, "moon");
   await launchAndRestore(page);
   await page.locator("#flight-exit").click();

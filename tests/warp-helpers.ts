@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-export async function warp(page: Page, trigger: "jump" | "keyboard" = "jump") {
+export async function warp(page: Page, trigger: "jump" | "keyboard" = "jump", until: "transit" | "ready" = "ready") {
   const engine = page.locator("#warp-engine");
   await expect(engine).toHaveAttribute("data-phase", "ready", { timeout: 45000 });
   // A slow WebGL frame may keep Playwright waiting for click() until after
@@ -20,11 +20,13 @@ export async function warp(page: Page, trigger: "jump" | "keyboard" = "jump") {
     if (trigger === "keyboard") await page.keyboard.press("j");
     else await page.locator("#flight-jump").click();
     const phases = () => journal.evaluate(log => log.phases);
-    for (const phase of ["charging", "transit", "arrival", "ready"]) {
+    const expected = until === "transit" ? ["charging", "transit"]
+      : ["charging", "transit", "arrival", "cooldown", "ready"];
+    for (const phase of expected) {
       await expect.poll(phases, { timeout: phase === "arrival" ? 45000 : 30000 }).toContain(phase);
     }
-    expect(await phases()).toEqual(["charging", "transit", "arrival", "cooldown", "ready"]);
-    await expect(engine).toHaveAttribute("data-phase", "ready");
+    expect(await phases()).toEqual(expected);
+    await expect(engine).toHaveAttribute("data-phase", until);
   } finally {
     await journal.evaluate(log => log.observer.disconnect());
     await journal.dispose();
