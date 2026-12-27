@@ -136,7 +136,7 @@ export class FlightInterface {
         this.landingPhase = saved.landedBody ? "landed" : "manual";
         this.warpPhase = "ready";
         this.changed(true, saved.target);
-        this.sync();
+        this.sync(true);
         this.notify(saved.landedBody && saved.stationVisit && !this.aboardStarship
           ? `已恢复地表存档 · ${shuttleTransfer}` : "已恢复航行存档");
       }
@@ -147,10 +147,10 @@ export class FlightInterface {
       this.notify(inputHint("航向已对准目标，按 W 启动推力", "航向已对准目标，按住「前进」启动推力"));
     };
     $("#flight-jump").onclick = () => this.jump();
-    const landButton = $("#flight-land");
+    const landButton = $<HTMLButtonElement>("#flight-land");
     // An approach can finish between pressing "cancel" and releasing the
     // button. Do not reinterpret that release as a fresh takeoff or descent.
-    const action = () => `${this.generation}:${this.walking ? "walking" : this.landingPhase}`;
+    const action = () => landButton.disabled ? "blocked" : `${this.generation}:${this.walking ? "walking" : this.landingPhase}`;
     let press: { id: number; action: string } | undefined;
     let keyAction: string | undefined;
     landButton.onpointerdown = event => {
@@ -173,10 +173,14 @@ export class FlightInterface {
       const expected = event.detail ? press?.action : keyAction;
       if (event.detail) press = undefined;
       else keyAction = undefined;
-      if (expected && expected !== action()) return;
+      if (landButton.disabled || (expected && expected !== action())) return;
       this.land();
     };
-    $("#flight-exit").onclick = () => this.explore();
+    const exit = $<HTMLButtonElement>("#flight-exit");
+    exit.setAttribute("aria-keyshortcuts", "E");
+    exit.onclick = () => {
+      if (!exit.disabled && !exit.hidden && !this.scene?.walking) void this.explore();
+    };
     const engineSlider = $<HTMLInputElement>("#flight-engine-slider");
     const setSliderTarget = () => {
       const value = Number(engineSlider.value);
@@ -314,7 +318,7 @@ export class FlightInterface {
     this.syncResume();
     this.changed(true, id);
     $("#flight-ui").hidden = false;
-    this.sync();
+    this.sync(true);
     $("#flight-storage").textContent = this.store.online
       ? "服务端存档"
       : "本机存档";
@@ -467,10 +471,22 @@ export class FlightInterface {
         : inputHint("WASD 行走，空格跳跃，Shift 奔跑 · 靠近飞船按 E 返舱", "按住「前进」行走，拖动转向 · 靠近飞船可返舱"));
     }
   }
-  private sync() {
+  private sync(newFlightState = false) {
     const state = this.scene?.flightState();
     if (!state) return;
-    this.walking = this.scene?.walking ?? false;
+    const walking = this.scene?.walking ?? false;
+    // Boarding completes between HUD samples. A second tap must never use the
+    // old return label to launch the ship, or the exit button to board it.
+    // A fresh E command still addresses the character's actual location.
+    if (newFlightState || walking !== this.walking) {
+      const exit = $<HTMLButtonElement>("#flight-exit");
+      exit.hidden = exit.disabled = true;
+      const land = $<HTMLButtonElement>("#flight-land");
+      land.disabled = true;
+      land.removeAttribute("aria-keyshortcuts");
+      land.title = land.textContent = "正在更新操作";
+    }
+    this.walking = walking;
     this.aboardStarship = this.scene?.aboardStarship ?? false;
     this.syncPauseLabel();
     $(".flight-title h2").innerHTML = this.aboardStarship ? "TERRA <b>STARSHIP</b>" : "VOYAGER <b>01</b>";
@@ -759,6 +775,9 @@ export class FlightInterface {
     const active = !!this.scene?.walking;
     const station = stats.station;
     const landed = stats.landingPhase === "landed";
+    const action = $("#flight-land");
+    const shortcut = active ? "E" : "L";
+    if (action.getAttribute("aria-keyshortcuts") !== shortcut) action.setAttribute("aria-keyshortcuts", shortcut);
     publishMetric($("#flight-ui"), "landed", String(landed));
     // The navigation details have no contents while parked or on foot.
     const summary = $("#flight-navigation-summary");
@@ -809,7 +828,7 @@ export class FlightInterface {
     reading("#walking-grounded", active ? walking?.grounded ? "在地面" : "腾空中" : "在飞船内 · 已停稳");
     const exit = $<HTMLButtonElement>("#flight-exit");
     if (exit.hidden !== active) exit.hidden = active;
-    if (exit.disabled !== this.paused) exit.disabled = this.paused;
+    if (exit.disabled !== (active || this.paused)) exit.disabled = active || this.paused;
     const gravityHint = gravity < 0.35 ? " 宇航服回落辅助已启用。" : "";
     // A legacy save can still have a crew member inside a landed TERRA.
     const helm = helmAction(landed);
