@@ -79,7 +79,9 @@ test("4K 银河实际渲染，真实距离与键盘跃迁、暂停、中止和�
   await page.getByRole("button", { name: "中止跃迁", exact: true }).click();
   await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "cooldown");
   await expect(resume).toBeEnabled();
-  await expect(page.locator("#flight-engine-hint")).toContainText("W 推进");
+  await expect(page.locator("#flight-engine-hint")).toContainText(
+    info.project.name === "mobile" ? "按住「前进」推进" : "W 推进",
+  );
   await page.getByRole("button", { name: "保存航行", exact: true }).click();
   await expect(page.locator("#flight-storage")).toHaveText("已保存 · 服务端");
   const interrupted = await (await page.request.get("/api/flight/save")).json();

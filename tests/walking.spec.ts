@@ -165,10 +165,22 @@ test("月球徒步显示低重力，跳跃后人物腾空且飞船保持停泊",
   await page.locator("#flight-exit").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "walking");
   await expect(page.locator("#walking-gravity")).toContainText("1.62");
+  // Pause on the first airborne HUD update. A round trip through automation
+  // can otherwise sample the exact apex, where vertical velocity is zero.
+  const panel = page.locator("#walking-panel");
+  await expect(panel).toHaveAttribute("data-grounded", "true");
+  await panel.evaluate(element => {
+    const observer = new MutationObserver(() => {
+      if (element.getAttribute("data-grounded") !== "false") return;
+      observer.disconnect();
+      document.querySelector<HTMLButtonElement>("#flight-pause")!.click();
+    });
+    observer.observe(element, { attributeFilter: ["data-grounded"] });
+  });
   const releaseJump = await hold(page, "Space", info.project.name === "mobile");
   try {
-    await expect(page.locator("#walking-panel")).toHaveAttribute("data-grounded", "false");
-    await page.locator("#flight-pause").click();
+    await expect(panel).toHaveAttribute("data-grounded", "false");
+    await expect(page.locator("#flight-pause")).toHaveAttribute("aria-pressed", "true");
     const jumping = await saveState(page);
     expect(jumping.position).toEqual(landed.position);
     expect(jumping.walking.bodyId).toBe("moon");
