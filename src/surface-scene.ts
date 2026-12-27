@@ -156,13 +156,13 @@ export class SurfaceScene {
     transparent: true, depthWrite: false, depthTest: false,
     uniforms: { ...this.cloudUniforms, rotation: { value: new THREE.Matrix3() },
       sunColor: { value: new THREE.Color() }, color: { value: new THREE.Color() },
-      height: { value: 160 }, strength: { value: 1.5 }, terrainClouds: { value: 0 },
+      height: { value: 160 }, strength: { value: 1.5 }, terrainClouds: { value: 0 }, diskHaze: { value: 0 },
       aspect: { value: 1 }, fov: { value: 1 }, stellarDiskRadius: { value: 0 } },
     vertexShader: `varying vec2 screen; void main() { screen = uv * 2.0 - 1.0; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
     fragmentShader: `
       ${stellarShader}
       uniform mat3 rotation; uniform vec3 sunColor, color;
-      uniform float height, strength, aspect, fov, stellarDiskRadius, terrainClouds; varying vec2 screen;
+      uniform float height, strength, aspect, fov, stellarDiskRadius, terrainClouds, diskHaze; varying vec2 screen;
       ${atmosphereScattering}
       ${weatherShader}
       ${entryClouds}
@@ -177,12 +177,12 @@ export class SurfaceScene {
         // An extended disk is a much less concentrated emitter than a sun.
         // Temper forward scattering in its direction, leaving a clear view
         // through the high, thin air without drawing a second solar disc.
-        if (showSolarDisk < 0.5) {
+        if (diskHaze > 0.0) {
           float forwardSky = smoothstep(0.54,1.0,dot(ray,sun));
           float upperAir = smoothstep(-0.02,0.21,dot(ray,up));
           vec3 skyTint = mix(vec3(0.87,0.93,1.0),color,0.28);
-          atmosphere.rgb *= skyTint * mix(0.81,0.34,forwardSky);
-          atmosphere.a *= mix(0.89,0.43,upperAir*forwardSky);
+          atmosphere.rgb *= mix(vec3(1.0), skyTint * mix(0.81,0.34,forwardSky), diskHaze);
+          atmosphere.a *= mix(1.0, mix(0.89,0.43,upperAir*forwardSky), diskHaze);
         }
         if (dot(secondaryIrradiance, secondaryIrradiance) > 0.00001)
           atmosphere.rgb += scatterAtmosphere(up, altitude, ray, radius, height,
@@ -284,7 +284,8 @@ export class SurfaceScene {
   }
   /** Space transitions only update the inexpensive sky, never local geometry. */
   updateSky(ship: ShipDynamics, camera: THREE.PerspectiveCamera, sunlight: THREE.PointLight,
-    env: ShipDynamics["environment"], local = false, walker?: WalkingDynamics, illumination?: StellarSample[]) {
+    env: ShipDynamics["environment"], local = false, walker?: WalkingDynamics, illumination?: StellarSample[],
+    orbitalLight?: StellarSample) {
     this.sky.visible = (this.usesAtmosphere(ship, env) || local && env.profile.solid) && !ship.warping;
     if (!this.sky.visible) { this.spaceVisibility = 1; return; }
     const center = new THREE.Vector3().fromArray(env.body.position);
@@ -303,12 +304,26 @@ export class SurfaceScene {
     uniforms.up.value.copy(cameraRadial).normalize();
     uniforms.sun.value.copy(sun);
     uniforms.sunColor.value.copy(sunlight.color);
-    uniforms.showSolarDisk.value = Number(ship.systemId !== "black-hole");
+    const tidal = ship.systemId === "black-hole";
+    uniforms.showSolarDisk.value = Number(!tidal);
+    // The distant shell tints the disk and high clouds. Keep that compositing
+    // order in space. Local mountains must still cover the sky and its haze.
+    this.sky.renderOrder = tidal && !local ? 2 : -20;
+    const height = env.body.atmosphereKm ?? 1;
+    const orbital = tidal && !local ? THREE.MathUtils.smoothstep(cameraAltitudeKm / height, 1.1, 3.8) : 0;
+    uniforms.diskHaze.value = tidal ? 1 - orbital : 0;
     const samples = illumination ?? sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm);
     const primary = samples[0];
     uniforms.lightTint.value.copy(primary?.color ?? this.neutral);
     uniforms.stellarEnergy.value = primary?.energy ?? 0;
     uniforms.stellarVisibility.value = primary?.visibility ?? 0;
+    // At four atmosphere heights the analytic shell takes over. Blend its
+    // planet-centred sample into the actual ship view before that boundary.
+    // The difference is most visible when the disk grazes the terminator.
+    if (orbital && orbitalLight) {
+      uniforms.sun.value.lerp(orbitalLight.direction, orbital).normalize();
+      uniforms.stellarVisibility.value = THREE.MathUtils.lerp(uniforms.stellarVisibility.value, orbitalLight.visibility, orbital);
+    }
     uniforms.secondarySunDirection.value.copy(samples[1]?.direction ?? this.zero);
     uniforms.secondaryIrradiance.value.copy(samples[1]?.color ?? this.vacuum)
       .multiplyScalar((samples[1]?.energy ?? 0) * (samples[1]?.visibility ?? 0));
@@ -331,7 +346,7 @@ export class SurfaceScene {
         (tint.b * 0.77 + 0.13) * light, density * nearGround);
     } else mist.w = 0;
     uniforms.radius.value = env.body.radius * ship.config.unitsKm;
-    uniforms.height.value = env.body.atmosphereKm ?? 1;
+    uniforms.height.value = height;
     uniforms.strength.value = env.body.atmosphereKm ? atmosphereStrength(env.body.id) : 0;
     uniforms.aspect.value = camera.aspect;
     uniforms.fov.value = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));

@@ -2189,8 +2189,8 @@ export class SolarScene {
       const lod = pixelRadius < 8 ? this.tinySphere : pixelRadius < 100 ? this.distantSphere : pixelRadius < 280 ? this.mediumSphere : pixelRadius < 700 ? this.largeSphere : undefined;
       for (const sphere of this.flightSpheres.get(model)!) sphere.geometry = lod ?? this.flightGeometries.get(sphere)!;
       // The local globe and collision mesh own ground detail; clouds stay overhead.
-      // Planetary atmospheres belong to surface views and station windows;
-      // stellar coronae and magnetospheres remain visible during space flight.
+      // The tidal worlds also show distant orbital haze until the local
+      // scattering pass takes over. Never draw two atmospheres for one body.
       if (model.layers.atmosphere) model.layers.atmosphere.visible = pixelRadius > 12
         && (surface || this.inStation || model.body.kind === "star" || ship.systemId === "black-hole")
         && (model.body.id !== environment.body.id || !this.surfaceScene.usesAtmosphere(ship, environment));
@@ -2427,7 +2427,11 @@ export class SolarScene {
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
     if (mode === "surface") this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
       this.walking ? this.walker : undefined, environment, this.stellarSamples, parked);
-    else this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples);
+    else {
+      const body = ship.systemId === "black-hole" ? this.flightModelById.get(environment.body.id) : undefined;
+      this.surfaceScene.updateSky(ship, this.camera, this.flightSun, environment, false, undefined, this.stellarSamples,
+        body && this.orbitalLightCache.get(body)?.samples[0]);
+    }
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);
     this.ship.gear.visible = ship.landingPhase !== "manual" || (environment.profile.solid && environment.groundAltitudeKm < 1);
