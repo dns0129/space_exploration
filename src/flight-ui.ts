@@ -24,13 +24,13 @@ export function inputHint(keyboard: string, touch: string) {
   return coarseInput.matches ? touch : keyboard;
 }
 const parkedHint = () => inputHint("E 离舱，L 起飞", "点「离开飞船」开始探索");
-function returnAction(distance: number, grounded: boolean) {
-  const remaining = distance - BOARD_DISTANCE_M;
-  if (remaining > 0) {
-    // Round up so a still-locked action never reports zero metres left.
-    const range = remaining >= 1000 ? `${Math.ceil(remaining / 10) / 100} km`
-      : `${Math.ceil(remaining * 10) / 10} m`;
-    return `返舱还差 ${range}`;
+function formatRange(distanceDm: number) {
+  return distanceDm >= 10000 ? `${(distanceDm / 10000).toFixed(3)} km` : `${(distanceDm / 10).toFixed(1)} m`;
+}
+function returnAction(distanceDm: number, grounded: boolean) {
+  const remainingDm = distanceDm - BOARD_DISTANCE_M * 10;
+  if (remainingDm > 0) {
+    return `返舱还差 ${formatRange(remainingDm)}`;
   }
   if (!grounded) return "落地后可返舱";
   return coarseInput.matches ? "返回飞船" : "返回飞船（E）";
@@ -822,9 +822,14 @@ export class FlightInterface {
     reading("#walking-speed", `${(walking?.speedMps ?? 0).toFixed(1)} m/s`);
     reading(".walking-telemetry > div:last-child span", station ? "距离驾驶台" : "距离飞船");
     const distance = walking?.distanceToShipM ?? 0;
+    // Round the ship range only once. Outside the boarding radius, round up
+    // so the marker, instruments and locked button agree even at 12.01 m.
+    const distanceDm = distance >= 1000 ? Math.ceil(distance) * 10 : !station && distance > BOARD_DISTANCE_M
+      ? Math.ceil(distance * 10) : Math.round(distance * 10);
+    const displayedMetres = distanceDm / 10;
     reading(".walking-telemetry > div:last-child small", station ? "星舰由驾驶辅助控制"
       : active ? `返舱范围 ${BOARD_DISTANCE_M} m` : "飞船已停稳");
-    reading("#walking-distance", `${decimalReading.format(distance)} m`);
+    reading("#walking-distance", `${decimalReading.format(displayedMetres)} m`);
     reading("#walking-grounded", active ? walking?.grounded ? "在地面" : "腾空中" : "在飞船内 · 已停稳");
     const exit = $<HTMLButtonElement>("#flight-exit");
     if (exit.hidden !== active) exit.hidden = active;
@@ -851,7 +856,7 @@ export class FlightInterface {
     reading("#flight-status", station
       ? this.paused ? "星舰探索已暂停" : `${station.zone} · 靠近驾驶台可${helm}`
       : this.paused ? "地表探索已暂停" : walking?.grounded ? inputHint("地表探索 · 靠近后按 E 返舱", "地表探索 · 靠近飞船可返舱") : "地表探索 · 腾空中");
-    const range = distance >= 1000 ? `${(distance / 1000).toFixed(2)} km` : `${distance.toFixed(1)} m`;
+    const range = formatRange(distanceDm);
     reading("#flight-distance-summary", range);
     const home = `${station ? "驾驶台" : "飞船"} ${range}`;
     if (this.markerName.textContent !== home) this.markerName.textContent = home;
@@ -864,7 +869,7 @@ export class FlightInterface {
       : !walking?.grounded ? "腾空中 · 重力持续生效"
       : terrain ? `${terrain} · 在地面` : "在地面 · 跟随当地重力");
     const inRange = station ? this.scene?.helmAvailable : walking?.grounded && distance <= BOARD_DISTANCE_M;
-    const label = station ? `${helm}（E）` : returnAction(distance, !!walking?.grounded);
+    const label = station ? `${helm}（E）` : returnAction(distanceDm, !!walking?.grounded);
     const blocked = this.paused ? "请先继续探索" : inRange ? null
       : station ? `落地并靠近驾驶室前窗驾驶台 3 米内，按 E ${helm}`
       : !walking?.grounded ? "请先落地，再返回飞船" : "请靠近停泊飞船至 12 米内，再进入飞船";

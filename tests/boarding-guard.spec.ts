@@ -22,18 +22,18 @@ test("离舱、返舱后旧按钮不能连点，新的 E 指令仍生效", async
     const hud = new FlightInterface(() => {}, () => {});
     Object.assign(hud, { active: true, scene, landingPhase: "landed" });
     document.querySelector<HTMLElement>("#flight-ui")!.hidden = false;
-    const sample = () => (hud as any).update({
+    const sample = (distanceToShipM = 8) => (hud as any).update({
       target: "mann", nearest: "mann", systemId: "black-hole", landingPhase: "landed",
       elapsed: 0, distanceKm: 0, heading: 0, speedKm: 0, cruiseSpeedKm: 100, lowFlightSpeedMps: 10,
       warpPhase: "ready", warpProgress: 0,
       environment: { profile: { solid: true, gravity: 9 }, body: { id: "mann" }, lowFlight: true, groundAltitudeKm: 0 },
-      walking: scene.walking ? { bodyId: "mann", speedMps: 0, distanceToShipM: 8, grounded: true, gravity: 9 } : null,
+      walking: scene.walking ? { bodyId: "mann", speedMps: 0, distanceToShipM, grounded: true, gravity: 9 } : null,
     });
     (window as any).boarding = { sample, commands };
     sample();
   });
 
-  const sample = () => page.evaluate(() => (window as any).boarding.sample());
+  const sample = (distance = 8) => page.evaluate(d => (window as any).boarding.sample(d), distance);
   const commands = () => page.evaluate(() => (window as any).boarding.commands);
   const exit = page.locator("#flight-exit"), land = page.locator("#flight-land");
   const tap = (button: typeof exit) => info.project.name === "mobile" ? button.tap() : button.click();
@@ -45,7 +45,17 @@ test("离舱、返舱后旧按钮不能连点，新的 E 指令仍生效", async
   await exit.evaluate(button => (button as HTMLButtonElement).click());
   expect(await commands()).toEqual(["exit"]);
 
-  await sample();
+  for (const [distance, shown, left] of [[15.84, "15.9 m", "3.9 m"], [12.01, "12.1 m", "0.1 m"],
+    [12.1, "12.1 m", "0.1 m"], [1172.2, "1.173 km", "1.161 km"]] as const) {
+    await sample(distance);
+    await expect(land).toBeDisabled();
+    await expect(land).toHaveText(`返舱还差 ${left}`);
+    await expect(page.locator("#flight-marker span")).toHaveText(`飞船 ${shown}`);
+    await expect(page.locator("#flight-distance-summary")).toHaveText(shown);
+    if (distance < 1000) await expect(page.locator("#walking-distance")).toHaveText(shown);
+  }
+  await sample(12);
+  await expect(land).toBeEnabled();
   await expect(land).toHaveAccessibleName(/返回飞船/);
   await expect(land).toHaveAttribute("aria-keyshortcuts", "E");
   await tap(land);
