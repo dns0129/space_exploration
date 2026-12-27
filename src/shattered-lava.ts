@@ -30,7 +30,8 @@ export const SHATTERED_LAVA_GLSL = /* glsl */ `
     vec3 surfaceHeat=hot*pow(channel,1.25)*(0.45+scales*0.8+grains*0.45);
     vec3 volume=vec3(0.0);
     float transmission=1.0;
-    for(int i=0;i<4;i++) {
+    // Cold rafts completely occlude all four subsurface samples.
+    if(rafts<1.0) for(int i=0;i<4;i++) {
       float depth=(float(i)+1.0)*0.0024;
       vec3 below=p-viewLocal*depth;
       vec3 flow=moltenCoordinates(below);

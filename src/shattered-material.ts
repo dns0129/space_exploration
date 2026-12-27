@@ -68,7 +68,9 @@ export function createShatteredMaterial(uniforms: Record<string, THREE.IUniform>
         }
         return vec2(sqrt(second)-sqrt(nearest),sqrt(nearest));
       }
-      ${SHATTERED_LAVA_GLSL}
+      #ifdef MOLTEN_MANTLE
+        ${SHATTERED_LAVA_GLSL}
+      #endif
       vec3 rockBRDF(vec3 base, vec3 n, vec3 light, vec3 view, float roughness, float metal) {
         vec3 halfVector=normalize(light+view);
         float nl=max(dot(n,light),0.0), nv=max(dot(n,view),0.001);
@@ -87,10 +89,15 @@ export function createShatteredMaterial(uniforms: Record<string, THREE.IUniform>
         vec3 p=vLocalPosition, radial=normalize(p);
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
         vec3 view=normalize(cameraPosition-vWorldPosition);
-        vec3 viewLocal=vec3(dot(view,vAxisX),dot(view,vAxisY),dot(view,vAxisZ));
-        float innerMantle=1.0-smoothstep(0.04,0.16,vShell);
-        vec4 lava=vec4(0.0);
-        if(innerMantle>0.5) lava=moltenBasalt(p,viewLocal,footprint);
+        #ifdef MOLTEN_MANTLE
+          vec3 viewLocal=vec3(dot(view,vAxisX),dot(view,vAxisY),dot(view,vAxisZ));
+          const float innerMantle=1.0, shell=0.0;
+          vec4 lava=moltenBasalt(p,viewLocal,footprint);
+        #else
+          const float innerMantle=0.0;
+          float shell=smoothstep(0.35,0.9,vShell);
+          const vec4 lava=vec4(0.0);
+        #endif
         float province=fbm(radial*2.8+vec3(rockSeed,18.0,5.0));
         float iron=fbm(radial*5.2+vec3(4.0,rockSeed,51.0));
         float mineral=fbm(radial*9.0+vec3(67.0,2.0,rockSeed));
@@ -133,7 +140,6 @@ export function createShatteredMaterial(uniforms: Record<string, THREE.IUniform>
         vec3 microSlope=vAxisX*micro.y+vAxisY*micro.z+vAxisZ*micro.w;
         n=normalize(n-(microSlope-n*dot(n,microSlope))*0.25);
         vec3 light=normalize(sunDirection);
-        float shell=smoothstep(0.35,0.9,vShell);
         float cut=1.0-shell;
         float depth=1.0-smoothstep(0.925,0.98,length(p));
         float occlusion=mix(0.52,1.0,smoothstep(0.005,0.06,fault))*mix(0.65,1.0,shell);

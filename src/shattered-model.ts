@@ -17,7 +17,16 @@ export function configureShatteredModel(model: PlanetModel,
   model.surface.material = material;
   model.surface.rotation.y = 0;
   model.surface.name = "surviving-fractured-crust";
-  const inner = new THREE.Mesh(mantle, material);
+  // The recessed mantle is a closed sphere with outward winding. Only the
+  // broken crust and free shards expose both sides of their cut faces.
+  const molten = new THREE.ShaderMaterial({
+    uniforms: material.uniforms,
+    vertexShader: material.vertexShader,
+    fragmentShader: material.fragmentShader,
+    defines: { MOLTEN_MANTLE: 1 },
+    side: THREE.FrontSide,
+  });
+  const inner = new THREE.Mesh(mantle, molten);
   inner.name = "recessed-molten-mantle";
   model.surface.add(inner);
   const fragments = new THREE.Mesh(debris, material);

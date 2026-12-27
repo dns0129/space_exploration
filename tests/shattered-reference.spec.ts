@@ -57,6 +57,13 @@ test("碎裂天体保留球壳轮廓，真实缺口露出红橙内层并随绕�
       const mantle = model.group.getObjectByName("recessed-molten-mantle")!;
       const debris = model.group.getObjectByName("irregular-detached-rocks")!;
       if (!mantle || !debris) throw new Error(`${id} 缺少可独立验证的内层或漂浮岩壳碎块`);
+      // A closed molten sphere can cull its back faces. Exposed walls and
+      // shards must stay visible from both sides, with the same time and sun.
+      if (mantle.material.side !== THREE.FrontSide || model.surface.material.side !== THREE.DoubleSide
+        || debris.material.side !== THREE.DoubleSide
+        || mantle.material.uniforms.uTime !== model.surface.material.uniforms.uTime
+        || mantle.material.uniforms.sunDirection !== model.surface.material.uniforms.sunDirection)
+        throw new Error(`${id} 的熔岩、岩壳和碎片没有同步光照或面剔除错误`);
       // Exclude detached rocks from the silhouette and crack measurements, so
       // scattered debris cannot stand in for the surviving spherical planet.
       debris.visible = false;
