@@ -750,6 +750,12 @@ export class SolarScene {
     this.controls.enabled = false;
     this.starMap.resize(this.flightWidth, this.flightHeight);
     this.starMap.show(selection);
+    // The atlas never needs close-up Earth tiles. Keep a completed global
+    // set only where the chart actually shows Earth, and never finish an
+    // expensive partial upload behind the atlas.
+    for (const detail of this.earthDetails.values()) detail.clearTiles();
+    if (this.earthUpgrade || (!this.starMap.hasBody("earth") && this.earthHighMaps)) this.releaseEarthUpgrade();
+    this.releaseSurfaceMaps();
     this.renderer.setPixelRatio(Math.max(0.75 * this.graphics.renderScale, this.renderBudget.ratio));
     this.renderer.domElement.setAttribute("aria-label", "交互式星图：点击天体探索，拖动环绕，滚轮或双指缩放");
     if (!this.frame) this.animate(0);
@@ -941,12 +947,12 @@ export class SolarScene {
       }
     });
     const canvas = this.renderer.domElement;
-    canvas.dataset.textureMemoryMiB = (used / 1048576).toFixed(1);
-    canvas.dataset.textureBudgetMiB = (budget / 1048576).toFixed(0);
-    canvas.dataset.textureCacheCount = String(count);
+    publishMetric(canvas, "textureMemoryMiB", (used / 1048576).toFixed(1));
+    publishMetric(canvas, "textureBudgetMiB", (budget / 1048576).toFixed(0));
+    publishMetric(canvas, "textureCacheCount", String(count));
   }
 
-  private updateSurfaceMaps(delta: number, time: number) {
+  private updateSurfaceMaps(delta: number) {
     if (this.pendingSurfaceMaps.size) this.applyPendingSurfaceMaps();
     for (const model of this.mapFades) {
       const ready = model.mapUniforms!.mapReady;
@@ -955,10 +961,6 @@ export class SolarScene {
       if (ready.value >= 1) this.mapFades.delete(model);
     }
     if (!this.flying && this.currentModel) this.touchSurfaceMap(this.currentModel.body.id);
-    if (time - this.mapCheck > 3000) {
-      this.mapCheck = time;
-      this.releaseSurfaceMaps();
-    }
   }
 
   private useSystemBackground(id: SystemId) {
@@ -1527,6 +1529,12 @@ export class SolarScene {
     const frameSeconds = this.lastTime ? Math.max(0, (time - this.lastTime) / 1000) : 0;
     const delta = Math.min(frameSeconds, 0.25);
     this.lastTime = time;
+    // Expire unused images even while walking or viewing a still chart.
+    // This does not stream orbital maps, advance physics or wake rendering.
+    if (time - this.mapCheck > 3000) {
+      this.mapCheck = time;
+      this.releaseSurfaceMaps();
+    }
     // Export the next frame at the player's selected resolution even
     // during movement. Device, preset and manual pixel limits still apply.
     if (this.photoCapture && this.renderBudget.rest()) this.applyRenderBudget();
@@ -1561,7 +1569,7 @@ export class SolarScene {
       }
       const environment = this.animateFlight(delta, time, frameSeconds);
       if (this.inStation || this.renderPolicy.mode === "space") {
-        this.updateSurfaceMaps(delta, time);
+        this.updateSurfaceMaps(delta);
         this.updateEarthDetail(delta, time);
       }
       const reuseFrame = this.flightPaused
@@ -1574,7 +1582,7 @@ export class SolarScene {
       this.finishPhotoCapture();
       return;
     }
-    this.updateSurfaceMaps(delta, time);
+    this.updateSurfaceMaps(delta);
     if (!this.paused && this.currentModel) {
       for (const { object, rate } of this.currentModel.spinning)
         object.rotation.y += delta * rate * this.speed;

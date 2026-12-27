@@ -276,6 +276,102 @@ test("异星着陆时释放未完成的 8K 队列，取消不会卡在地表等�
   } finally { unblock(); }
 });
 
+test("从近地观察切到异星星图，取消 8K 队列并释放近景瓦片和已完成的升级", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
+  await openScene(page, "ultra");
+  const unblock = await holdResponse(page, "earth-clouds-8k.jpg");
+  try {
+    const blocked = page.waitForRequest("**/textures/earth-clouds-8k.jpg");
+    await page.evaluate(async () => {
+      const state = (window as any).textureTest;
+      const scene = state.scene;
+      await scene.loadSpaceTextures();
+      scene.resizeObserver.disconnect();
+      const maps = await scene.loadEarthTextures(() => {});
+      scene.currentModel = scene.createEarthModel(maps);
+      scene.models.set("earth", scene.currentModel);
+      scene.camera.position.set(0, 0, 2);
+      const labels = document.createElement("div");
+      state.openAtlas = () => {
+        scene.showStarMap({ group: "black-hole", parent: "mann" }, labels, () => {});
+        cancelAnimationFrame(scene.frame);
+        scene.frame = 0;
+      };
+      scene.updateEarthDetail(0, performance.now());
+    });
+    await blocked;
+    const resources = () => page.evaluate(() => {
+      const { scene, resident } = (window as any).textureTest;
+      const live: string[] = resident();
+      return {
+        high: live.filter(file => file.includes("earth-") && file.includes("-8k.")).length,
+        tiles: live.filter(file => file.includes("earth-detail-")).length,
+        width: scene.currentModel.surface.material.uniforms.dayMap.value.image.width,
+      };
+    });
+    await expect.poll(resources).toEqual({ high: 3, tiles: 1, width: 4096 });
+    await page.evaluate(() => (window as any).textureTest.openAtlas());
+    await expect.poll(resources).toEqual({ high: 0, tiles: 0, width: 4096 });
+    unblock();
+    await expect.poll(() => page.evaluate(() =>
+      (window as any).textureTest.disposed.includes("earth-clouds-8k.jpg"))).toBe(true);
+    expect(await resources()).toEqual({ high: 0, tiles: 0, width: 4096 });
+    await page.evaluate(() => {
+      const { scene } = (window as any).textureTest;
+      scene.hideStarMap();
+      scene.updateEarthDetail(0, performance.now());
+    });
+    await expect.poll(resources).toEqual({ high: 4, tiles: 1, width: 8192 });
+    await page.evaluate(() => (window as any).textureTest.openAtlas());
+    expect(await resources()).toEqual({ high: 0, tiles: 0, width: 4096 });
+  } finally { unblock(); }
+});
+
+test("静止星图和暂停地表回收闲置贴图，不打断当前显示或唤醒航行", async ({ page }) => {
+  await openScene(page);
+  const result = await page.evaluate(async () => {
+    const { scene, cache, disposed } = (window as any).textureTest;
+    const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+    const { prepareTerrainFields } = await import("/shared/terrain-fields.mjs");
+    await prepareTerrainFields(["mann"]);
+    scene.resizeObserver.disconnect();
+    await scene.loadSpaceTextures();
+    await scene.touchSurfaceMap("miller").loading;
+    await scene.touchSurfaceMap("mann").loading;
+    const miller = "miller-8k.jpg", mann = "mann-8k.jpg";
+    const idleTick = () => {
+      for (const entry of cache.surfaceMaps.values()) entry.used = performance.now() - 61_000;
+      scene.frameLimiter.reset();
+      scene.animate(scene.mapCheck + 4000);
+      cancelAnimationFrame(scene.frame);
+      scene.frame = 0;
+    };
+    scene.showStarMap({ group: "black-hole", parent: "mann" }, document.createElement("div"), () => {});
+    scene.starMap.paused = true;
+    cancelAnimationFrame(scene.frame);
+    idleTick();
+    const atlas = !!cache.surface(mann) && !cache.surface(miller);
+    // Finish the neighbouring map request while the chart still protects
+    // Mann. The next owner of the selected map is the landing scene.
+    await scene.touchSurfaceMap("edmunds").loading;
+    const neighbor = !!cache.surface("edmunds-8k.jpg");
+    scene.hideStarMap();
+    const ship = scene.dynamics = new ShipDynamics();
+    ship.jump("mann");
+    scene.flying = scene.flightPaused = true;
+    scene.stillSeconds = scene.flightMetrics = 1;
+    scene.renderPolicy.mode = "surface";
+    scene.snapshotSurfaceMaps("mann");
+    scene.recordFlightRender();
+    scene.animateFlight = () => { throw new Error("缓存清理唤醒了暂停的航行"); };
+    idleTick();
+    const horizon = scene.surfaceScene.terrainUniforms.groundHorizonMap.value;
+    return { atlas, horizon: !!horizon && horizon === cache.surface(mann), retired: neighbor && !cache.surface("edmunds-8k.jpg"),
+      released: disposed.filter((file: string) => /miller|edmunds/.test(file)).sort() };
+  });
+  expect(result).toEqual({ atlas: true, horizon: true, retired: true, released: ["low/edmunds-4k.jpg", "low/miller-4k.jpg"] });
+});
+
 test("暂停航行期间 8K 失败退避到期仅唤醒一次，重新完成后恢复静止", async ({ page }, info) => {
   test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
   await openEarthFlight(page);
