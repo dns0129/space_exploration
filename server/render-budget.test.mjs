@@ -31,6 +31,28 @@ test("a pair of multi-second software frames lowers pixel work immediately on de
   }
 });
 
+test("resume the running resolution after repeated stills, but discard it on a settings change", () => {
+  for (const minimum of [0.5, 0.125]) {
+    const budget = configure(adaptive, false, minimum);
+    for (let i = 0; i < 6; ++i) budget.sample(0.18);
+    const live = budget.ratio;
+    assert(live < 1);
+    assert(budget.rest());
+    assert.equal(budget.rest(), false);
+    assert.equal(budget.ratio, 1);
+    assert.equal(budget.effectLevel, 1);
+    assert(budget.sample(1));
+    assert.equal(budget.ratio, live);
+    assert.equal(budget.effectLevel, 0);
+    assert.equal(budget.sample(0.8), false); // no stall from the photograph
+    assert(budget.rest());
+    budget.configure("high", 1, 1280, 720, minimum, { ...adaptive, renderScale: 0.9 });
+    assert.equal(budget.sample(0.017), false);
+    assert.equal(budget.ratio, 0.9);
+    assert.equal(budget.effectLevel, 1);
+  }
+});
+
 test("an isolated stall, a pause or a texture upload cannot complete a previous slow streak", () => {
   const budget = configure();
   for (let i = 0; i < 240; ++i) assert.equal(budget.sample(1 / 60), false);
@@ -88,6 +110,22 @@ test("the custom preset respects effect overrides, compact limits and unchanged 
   for (let i = 0; i < 20; ++i) assert.equal(budget.sample(2.8), false);
   assert.equal(budget.ratio, 0.85);
   assert.equal(budget.effectLevel, 2);
+});
+
+test("the software floor follows explicit increases to render scale, never decreases", () => {
+  for (const scale of [0.5, 0.95, 1, 1.25, 1.5]) {
+    for (const minimum of [0.125, 0.5]) {
+      const budget = configure({ ...adaptive, renderScale: scale }, true, minimum);
+      const selected = budget.ratio;
+      for (let i = 0; i < 45; ++i) budget.sample(0.9);
+      const floor = minimum === 0.125 ? minimum * Math.max(1, scale) : minimum;
+      assert.equal(budget.ratio, floor);
+      assert(budget.rest());
+      assert.equal(budget.ratio, selected);
+      assert(budget.sample(0.02));
+      assert.equal(budget.ratio, floor);
+    }
+  }
 });
 
 test("hardware keeps its effect-first order and a capped 30 Hz stream remains sharp", () => {

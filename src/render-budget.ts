@@ -15,6 +15,7 @@ export class RenderBudget {
   private recentStall = 0;
   private sampledFrames = 0;
   private minimumRatio = 0.5;
+  private moving?: { ratio: number; effectLevel: number };
   private holdSeconds = 0;
   private targetMs = 16.7;
   private adaptive = false;
@@ -25,13 +26,17 @@ export class RenderBudget {
     this.effectLevel = this.maximumEffectLevel;
     this.adaptive = options?.adaptive ?? false;
     this.targetMs = 1000 / Math.min(options?.maxFps || 60, 60);
-    this.minimumRatio = minimumRatio;
+    const renderScale = options?.renderScale ?? 1;
+    // When a software renderer saturates, let the slider trade some speed
+    // for detail. Never lower either device's original sharpness floor.
+    this.minimumRatio = minimumRatio < 0.5 ? minimumRatio * Math.max(1, renderScale) : minimumRatio;
     const ultra = quality === "ultra", high = quality === true || quality === "high" || ultra;
     const pixelLimit = ultra ? 8_300_000 : high ? 2_100_000 : 1_200_000;
     this.ceiling = Math.min(high ? Math.min(deviceRatio, ultra ? 2 : 1.5) : 1,
       Math.sqrt(pixelLimit / Math.max(1, width * height)));
-    this.ceiling *= options?.renderScale ?? 1;
+    this.ceiling *= renderScale;
     this.ratio = this.ceiling;
+    this.moving = undefined;
     this.resetSamples();
   }
   private resetSamples() {
@@ -45,6 +50,7 @@ export class RenderBudget {
   rest() {
     this.resetSamples();
     if (this.ratio >= this.ceiling && this.effectLevel === this.maximumEffectLevel) return false;
+    this.moving = { ratio: this.ratio, effectLevel: this.effectLevel };
     this.ratio = this.ceiling;
     this.effectLevel = this.maximumEffectLevel;
     return true;
@@ -56,6 +62,14 @@ export class RenderBudget {
   }
   sample(seconds: number) {
     if (!this.adaptive || !Number.isFinite(seconds) || seconds <= 0) return false;
+    // The elapsed interval belonged to the high-resolution still image.
+    // Resume the live scene immediately, without counting it as a stall.
+    if (this.moving) {
+      this.ratio = this.moving.ratio;
+      this.effectLevel = this.moving.effectLevel;
+      this.moving = undefined;
+      return true;
+    }
     if (this.holdSeconds > 0) {
       this.holdSeconds -= seconds;
       return false;

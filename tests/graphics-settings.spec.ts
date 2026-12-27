@@ -120,6 +120,7 @@ test('首屏只读取当前地形，普通航行不加载 Rapier，画质设置�
   await expect(page.getByLabel('垂直同步', { exact: true })).toBeDisabled();
   await expect(page.locator('#graphics-adaptive')).not.toBeChecked();
   await expect(page.locator('#graphics-renderScale')).toHaveValue('80');
+  await expect(page.locator('#graphics-scale-note')).toContainText('界面文字保持清晰');
   await page.locator('#graphics-preset').selectOption('standard');
   await expect(canvas).toHaveAttribute('data-texture-loading', 'false');
   await expect(canvas).toHaveAttribute('data-earth-maps', '2k');
@@ -140,6 +141,8 @@ test('首屏只读取当前地形，普通航行不加载 Rapier，画质设置�
   await page.screenshot({ path: `test-results/graphics/settings-${info.project.name}.png` });
   // Keep the software test driver responsive during the following navigation.
   await page.locator('#graphics-adaptive').check();
+  if (await canvas.getAttribute('data-software-renderer') === 'true')
+    await expect(page.locator('#graphics-scale-note')).toContainText('100% 以上');
   await page.getByRole('button', { name: '完成', exact: true }).click();
   await page.getByRole('button', { name: '自由航行', exact: true }).click();
   await page.locator('#canvas-host[data-mode="flight"]').waitFor();
@@ -184,6 +187,7 @@ test('自动画质降档期间拍照仍按所选渲染比例输出完整 PNG', a
     try {
       await scene.selectBody("moon", () => {});
       scene.setPhotoMode(true);
+      scene.setPaused(false);
       const canvas = host.querySelector("canvas")!;
       const selected = [canvas.width, canvas.height];
       // Feed sustained slow samples while the scene keeps rotating. Only
@@ -195,7 +199,14 @@ test('自动画质降档期间拍照仍按所选渲染比例输出完整 PNG', a
       const bitmap = await createImageBitmap(photo);
       const saved = [bitmap.width, bitmap.height];
       bitmap.close();
-      return { selected, moving, saved, type: photo.type };
+      // toBlob may finish before the first animation callback. Wait for a
+      // fresh world render rather than a timer or the photo's GPU work.
+      const rendered = canvas.dataset.worldRenderCount;
+      for (let i = 0; i < 12 && canvas.dataset.worldRenderCount === rendered; i++)
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      if (canvas.dataset.worldRenderCount === rendered) throw new Error('No live frame after PNG capture');
+      const resumed = [canvas.width, canvas.height];
+      return { selected, moving, saved, resumed, type: photo.type };
     } finally {
       scene.dispose();
     }
@@ -205,4 +216,5 @@ test('自动画质降档期间拍照仍按所选渲染比例输出完整 PNG', a
   expect(result.moving[0]).toBeLessThan(result.selected[0]);
   expect(result.moving[1]).toBeLessThan(result.selected[1]);
   expect(result.saved).toEqual(result.selected);
+  expect(result.resumed).toEqual(result.moving);
 });

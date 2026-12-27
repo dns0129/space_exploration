@@ -23,7 +23,7 @@ export class GraphicsControls {
       ${select('preset','画质预设',[['standard','标准 · 节省资源'],['high','高清 · 均衡'],['ultra','超清 · 优先细节'],['custom','自定义']])}
       <label class="graphics-field graphics-check"><span>自动平衡画质</span><input id="graphics-adaptive" data-graphics="adaptive" type="checkbox"><small>卡顿时降低特效与分辨率，暂停静止或保存照片时恢复所选画质。</small></label>
       ${select('maxFps','最大帧率',[['30','30 FPS'],['60','60 FPS'],['90','90 FPS'],['120','120 FPS'],['144','144 FPS'],['240','240 FPS'],['0','跟随屏幕刷新率']])}
-      <label class="graphics-field" for="graphics-renderScale"><span>渲染比例 <output id="graphics-scale-value">100%</output></span><input id="graphics-renderScale" data-graphics="renderScale" type="range" min="50" max="150" step="5"><small>只改变 3D 画面，界面文字保持清晰。</small></label>
+      <label class="graphics-field" for="graphics-renderScale"><span>渲染比例 <output id="graphics-scale-value">100%</output></span><input id="graphics-renderScale" data-graphics="renderScale" type="range" min="50" max="150" step="5"><small id="graphics-scale-note"></small></label>
       ${select('textures','纹理质量',[['low','低 · 最高 2K'],['medium','中 · 最高 4K'],['high','高 · 最高 8K'],['ultra','超清 · 8K / 地球 16K 分块']])}
       ${select('anisotropy','各向异性过滤',[['1','关闭'],['4','4×'],['8','8×'],['16','16×']])}
       ${select('shadows','阴影质量',[['off','关闭'],...level])}
@@ -89,6 +89,10 @@ export class GraphicsControls {
     const canvas = document.querySelector<HTMLCanvasElement>('#canvas-host canvas');
     const notes = [];
     const data = canvas?.dataset;
+    const scaleNote = this.dialog.querySelector('#graphics-scale-note')!;
+    const hint = this.settings.adaptive && data?.softwareRenderer === 'true'
+      ? '调到 100% 以上可提高自动降档后的清晰度。' : '只改变 3D 画面，界面文字保持清晰。';
+    if (scaleNote.textContent !== hint) scaleNote.textContent = hint;
     const readout = this.dialog.querySelector<HTMLElement>('#graphics-readout')!;
     readout.hidden = !canvas || !canvas.width || !canvas.height;
     if (!readout.hidden && canvas) {
