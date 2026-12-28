@@ -3,6 +3,7 @@ import { createAsteroidBelt } from "./orbital-structures";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EARTH, getBody, STAR_SYSTEMS } from "./solar-system";
 import type { BodyId, Layer, SystemId } from "./solar-system";
+import { EarthVisibility } from "./earth-visibility";
 import { createPlanetModel, atmosphereFragment, mapSampling, noise, setSurfaceMap } from "./planet-models";
 import { SURFACE_MAPS } from "./body-textures";
 import type { PlanetModel } from "./planet-models";
@@ -323,6 +324,7 @@ export class SolarScene {
   private readonly shipSun = new THREE.DirectionalLight(0xfff3e5, 2.5);
   private readonly secondaryShipSun = new THREE.DirectionalLight(0xffffff, 0);
   private stellarSamples: StellarSample[] = [];
+  private readonly earthVisibility = new WeakMap<PlanetModel, EarthVisibility>();
   private readonly opticalSteps = new WeakMap<PlanetModel, number>();
   private readonly orbitalLightCache = new WeakMap<PlanetModel, {
     config: WorldConfig; position: number[]; samples: StellarSample[];
@@ -1440,10 +1442,25 @@ export class SolarScene {
       this.updateModelLighting(this.currentModel);
     }
     this.orderCelestialLayers();
+    const model = this.currentModel;
+    let visibility: EarthVisibility | undefined;
+    if (model?.body.id === "earth") {
+      visibility = this.earthVisibility.get(model);
+      if (!visibility) {
+        visibility = new EarthVisibility(model.surface, model.layers.clouds);
+        this.earthVisibility.set(model, visibility);
+      }
+    }
     this.renderMetrics.begin();
     this.hdr.begin();
-    try { this.skyFrame.render(this.renderer, this.spaceScene, this.camera, this.galaxySky); }
-    finally { this.hdr.finish(); this.renderMetrics.finish(); }
+    try {
+      visibility?.select(this.camera);
+      this.skyFrame.render(this.renderer, this.spaceScene, this.camera, this.galaxySky);
+    } finally {
+      visibility?.restore();
+      this.hdr.finish();
+      this.renderMetrics.finish();
+    }
     this.recordFlightRender();
   }
 
