@@ -153,6 +153,8 @@ export class SurfaceScene {
   private readonly shadowOrigin = new THREE.Vector3();
   private readonly shadowTarget = new THREE.Vector3();
   private readonly shadowPosition = new THREE.Vector3();
+  private readonly shadowShip = new THREE.Vector3();
+  private readonly shadowUp = new THREE.Vector3();
   private readonly shadowAttitude = new THREE.Quaternion();
   private shadowBody?: BodyId;
   private readonly secondaryLight = new THREE.DirectionalLight(0xffffff, 0);
@@ -453,20 +455,23 @@ export class SurfaceScene {
 
   /** With only the parked lander casting, waves, clouds and the viewing
    * camera can change without changing a single shadow-map texel. */
-  private updateLanderShadow(ship: ShipDynamics, body: BodyId, parked: boolean) {
-    if (!parked || !this.light.castShadow) {
+  private updateLanderShadow(ship: ShipDynamics, env: ShipDynamics["environment"], shipLocal: THREE.Vector3, staticLander: boolean) {
+    if (!staticLander || !this.light.castShadow) {
       this.invalidateLanderShadow();
       return;
     }
     const shadow = this.light.shadow;
     shadow.autoUpdate = false;
-    if (shadow.map && this.shadowBody === body && this.shadowOrigin.equals(this.group.position)
+    if (shadow.map && this.shadowBody === env.body.id && this.shadowOrigin.equals(this.group.position)
       && this.shadowTarget.equals(this.light.target.position) && this.shadowPosition.equals(this.light.position)
+      && this.shadowShip.equals(shipLocal) && this.shadowUp.equals(env.outward)
       && this.shadowAttitude.equals(ship.orientation)) return;
-    this.shadowBody = body;
+    this.shadowBody = env.body.id;
     this.shadowOrigin.copy(this.group.position);
     this.shadowTarget.copy(this.light.target.position);
     this.shadowPosition.copy(this.light.position);
+    this.shadowShip.copy(shipLocal);
+    this.shadowUp.copy(env.outward);
     this.shadowAttitude.copy(ship.orientation);
     // Keep the dirty flag set until WebGLShadowMap has actually rendered.
     shadow.needsUpdate = true;
@@ -474,7 +479,7 @@ export class SurfaceScene {
 
   update(ship: ShipDynamics, camera: THREE.PerspectiveCamera, sunlight: THREE.PointLight,
     walker?: WalkingDynamics, env = ship.environment,
-    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), parked = false,
+    samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), staticLander = false,
     orbitalWeight = 0, groundMapBlend = 1) {
     this.updateSky(ship, camera, sunlight, env, true, walker, samples);
     this.terrainUniforms.fieldWash.value.w = 0;
@@ -557,6 +562,11 @@ export class SurfaceScene {
     if (tidal && !walking && env.groundAltitudeKm < 0.036
       && (ship.landingPhase === "descending" || ship.landingPhase === "ascending"))
       this.updateWash(ship, env, focus, sun);
+    // At rest Rapier can settle by micrometres on each turn. Hold both ends
+    // of the directional light at the last projection until the accumulated
+    // drift reaches 1 mm (less than 1/39 of a texel at 2048). Never move the camera.
+    if (walking && staticLander && this.shadowBody === env.body.id && this.shadowOrigin.equals(this.group.position)
+      && this.shadowTarget.distanceToSquared(focus) < 1e-6) focus.copy(this.shadowTarget);
     this.light.target.position.copy(focus);
     this.light.position.copy(focus).addScaledVector(sun, 150);
     this.light.color.copy(samples[0]?.color ?? this.terrainUniforms.groundLightTint.value);
@@ -566,7 +576,7 @@ export class SurfaceScene {
     const visible = this.shadowCaster?.visible
       ?? (!!walker?.active || (ship.landingPhase === "landed" && ship.camera === "chase"));
     this.light.castShadow = visible && this.light.intensity > 0;
-    this.updateLanderShadow(ship, env.body.id, parked && !walking);
+    this.updateLanderShadow(ship, env, shipLocal, staticLander);
     // Three expands the physical lighting loop by visible light count.
     // Keep that count stable through eclipses and skip absent companions.
     this.secondaryLight.visible = !!samples[1];

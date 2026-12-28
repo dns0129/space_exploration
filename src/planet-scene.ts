@@ -2580,8 +2580,11 @@ export class SolarScene {
     if (mode === "surface") {
       const fade = this.surfaceMapFade();
       if (fade) this.advanceMapFade(fade, delta);
+      // First person hides the articulated suit. Only the parked hull casts a shadow.
+      const staticLander = parked || (this.walker?.active && this.explorerCamera === "first"
+        && this.walker.grounded && this.walker.velocity.lengthSq() === 0);
       this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
-        this.walking ? this.walker : undefined, environment, this.stellarSamples, parked, orbitalWeight,
+        this.walking ? this.walker : undefined, environment, this.stellarSamples, staticLander, orbitalWeight,
         fade?.mapUniforms?.mapReady.value ?? 1);
     } else this.updateOrbitalSky(ship, environment);
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
