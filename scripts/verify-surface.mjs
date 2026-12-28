@@ -38,9 +38,28 @@ export async function verifySurfaceFlight(page) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await expect(slider).toHaveValue("133");
-  await page.locator("#flight-land").click();
-  await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "descending");
-  await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "landed", { timeout: 45000 });
+  // On a software renderer the last 20 m can take fewer frames than a
+  // cross-process click and assertion. Record the actual UI transition from
+  // before the click so a skipped descent still fails the packaged test.
+  const panel = page.locator("#flight-surface");
+  await expect(panel).toHaveAttribute("data-phase", "manual");
+  const landing = await panel.evaluateHandle(element => {
+    const phases = [];
+    const watch = new MutationObserver(records => {
+      for (const record of records) phases.push(record.oldValue);
+    });
+    watch.observe(element, { attributes: true, attributeFilter: ["data-phase"], attributeOldValue: true });
+    return { phases, watch };
+  });
+  try {
+    await page.locator("#flight-land").click();
+    await expect(panel).toHaveAttribute("data-phase", "landed", { timeout: 45000 });
+    const phases = await landing.evaluate(state => state.phases);
+    assert.deepEqual([...new Set(phases)], ["manual", "descending"], "The ship must descend before touchdown");
+  } finally {
+    await landing.evaluate(state => state.watch.disconnect());
+    await landing.dispose();
+  }
   await page.locator("#flight-save").click();
   await expect(page.locator("#flight-storage")).toHaveText("已保存 · 本机");
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("voyager-flight-v1")));
@@ -54,11 +73,21 @@ export async function verifySurfaceFlight(page) {
   await slider.fill("20");
   await expect(slider).toHaveValue("20");
   await page.locator("#flight-land").click();
-  await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "ascending");
-  await expect.poll(async () => Number((await page.locator("#flight-surface-altitude").textContent()).replace(/[^\d.]/g, ""))).toBeGreaterThan(20);
-  await page.locator("#flight-land").filter({ hasText: "中止起飞" }).click();
-  await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "manual");
+  // Keep this maneuver inside the 20-second autosave window. Waiting for
+  // another pointer action to settle can cost several guided steps on CPU
+  // WebGL. Confirm the actual controls, then use the pilot's L shortcut.
+  await page.waitForFunction(() => {
+    const button = document.querySelector("#flight-land");
+    const altitude = document.querySelector("#flight-surface-altitude").textContent;
+    return document.querySelector("#flight-surface").dataset.phase === "ascending"
+      && button.textContent.includes("中止起飞") && !button.disabled
+      && Number(altitude.replace(/[^\d.]/g, "")) > 20;
+  }, null, { timeout: 45000 });
+  await page.keyboard.press("l");
+  await expect(panel).toHaveAttribute("data-phase", "manual");
+  const beforeRestore = await page.evaluate(() => JSON.parse(localStorage.getItem("voyager-flight-v1")));
+  assert.deepEqual(beforeRestore, saved, "A later automatic save replaced the parked checkpoint");
   await page.locator("#flight-resume").click();
-  await expect(page.locator("#flight-surface")).toHaveAttribute("data-phase", "landed");
+  await expect(panel).toHaveAttribute("data-phase", "landed", { timeout: 45000 });
   await expect(slider).toHaveValue("133");
 }
