@@ -43,8 +43,11 @@ test("4K 银河实际渲染，真实距离与键盘跃迁、暂停、中止和�
   await page.getByRole("combobox", { name: "航行画质" }).selectOption("standard");
   await page.locator('button[data-body="mars"]').click();
   await expect(page.locator("#flight-distance-unit")).toHaveText("AU");
-  await warp(page, "keyboard", "transit");
-  await page.getByRole("button", { name: "暂停航行", exact: true }).click();
+  const pause = page.getByRole("button", { name: "暂停航行", exact: true });
+  await expect(pause).toBeVisible();
+  await expect(pause).toBeEnabled();
+  await warp(page, "keyboard", "pause-transit");
+  await expect(page.locator("#flight-pause")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#flight-status")).toHaveText("航行已暂停");
   await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "transit");
   const distance = await page.locator("#flight-distance").innerText();
