@@ -5,6 +5,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { world, validateFlightState } from "../shared/flight-state.mjs";
 import { surfaceRadiusM, sampleSurface, SpatialScale } from "../shared/spatial-frame.mjs";
 import { WalkingPhysics, initializeWalkingPhysics } from "../src/walking-physics.ts";
+import { buildWalkingTerrain } from "../src/walking-terrain.ts";
 import { WalkingDynamics } from "../src/walking-dynamics.ts";
 import { ShipDynamics, emptyInput } from "../src/ship-dynamics.ts";
 import { terrainHeightKm, LANDING_CLEARANCE_KM } from "../shared/surface.mjs";
@@ -52,6 +53,110 @@ test("Rapier terrain vertices and rendered patch share metres; swept capsule can
     assert(physics.groundDistanceM(feet, up) >= -0.002);
     assert(feet.dot(up) < 0.2);
   } finally { physics.dispose(); }
+});
+
+// Only delivery is controlled here. Both the predictions and fallback go
+// through the actual surface sampler, mesh builder and Rapier installation.
+function controlledTerrain(t, id) {
+  const body = world.bodies.find(candidate => candidate.id === id);
+  const origin = new THREE.Vector3(0, surfaceRadiusM(world, body, [0, 1, 0]), 0);
+  const at = (x, z = 0) => new THREE.Vector3().fromArray(sampleSurface(world, body, [x, origin.y, z]).surfaceRadialM);
+  const physics = new WalkingPhysics(world, id);
+  t.after(() => physics.dispose());
+  physics.ensureTerrain(origin, origin, true);
+  const jobs = [];
+  physics.worker = {
+    build(radial, frame) {
+      const { promise, resolve } = Promise.withResolvers();
+      jobs.push(async () => {
+        const mesh = buildWalkingTerrain(world, id, radial, frame);
+        resolve(mesh);
+        await new Promise(setImmediate);
+        return mesh;
+      });
+      return promise;
+    },
+    dispose() {},
+  };
+  const checkGround = point => {
+    const clearance = physics.groundDistanceM(point.clone().sub(origin), point.clone().normalize());
+    assert(Math.abs(clearance) < 0.002, `collision mesh must support the walker, got ${clearance} m`);
+  };
+  return { physics, origin, at, jobs, checkGround };
+}
+
+test("a sharp turn discards a worse prediction and keeps collision until a closer mesh arrives", async t => {
+  const { physics, origin, at, jobs, checkGround } = controlledTerrain(t, "miller");
+  const first = physics.terrainPatch;
+  assert.equal(physics.ensureTerrain(at(8.01), origin), false);
+  const stale = await jobs[0]();
+  // After the turn the old centre is 16.005 m away. The prediction is
+  // barely inside the 32 m limit and would need replacing one stride later.
+  const turn = at(-3.965, 15.5061), next = at(-3.99005, 15.53856);
+  const predicted = new THREE.Vector3().fromArray(stale.centerRadialM);
+  assert(predicted.distanceTo(turn) < 32 && predicted.distanceTo(next) > 32);
+  assert(turn.distanceTo(next) < 0.042);
+  assert.equal(physics.ensureTerrain(turn, origin), false);
+  assert.equal(physics.ensureTerrain(next, origin), false);
+  assert(physics.terrainPatch === first);
+  checkGround(next);
+  assert.equal(jobs.length, 2);
+  const fresh = await jobs[1]();
+  assert.equal(physics.ensureTerrain(next, origin), true);
+  assert(physics.terrainPatch.vertices === fresh.vertices);
+  checkGround(next);
+});
+
+test("walking uphill compares both patch centres in the tangent plane", async t => {
+  const { physics, origin, at, jobs, checkGround } = controlledTerrain(t, "mann");
+  const before = at(15.99), crossing = at(16.05);
+  assert(before.distanceTo(origin) > 16, "the hill already puts the walker over 16 m away in 3D");
+  assert.equal(physics.ensureTerrain(before, origin), false);
+  const ready = await jobs[0]();
+  assert(crossing.distanceTo(new THREE.Vector3().fromArray(ready.centerRadialM)) > 16.05);
+  assert.equal(physics.ensureTerrain(crossing, origin), true);
+  assert(physics.terrainPatch.vertices === ready.vertices);
+  checkGround(crossing);
+});
+
+test("a late worker cannot overwrite the 32 m safety rebuild or block the next prediction", async t => {
+  const { physics, origin, at, jobs, checkGround } = controlledTerrain(t, "mann");
+  assert.equal(physics.ensureTerrain(at(8.01), origin), false);
+  const before = at(31.99);
+  assert(before.distanceTo(origin) > 32);
+  assert.equal(physics.ensureTerrain(before, origin), false);
+  checkGround(before);
+  const edge = at(32.01);
+  assert.equal(physics.ensureTerrain(edge, origin), true);
+  const rebuilt = physics.terrainPatch;
+  assert(rebuilt.centerRadialM.distanceTo(edge) < 0.001);
+  checkGround(edge);
+  await jobs[0]();
+  // Walking back makes the stale centre look useful if the old generation leaked in.
+  const back = at(15.9);
+  assert.equal(physics.ensureTerrain(back, origin), false);
+  assert(physics.terrainPatch === rebuilt);
+  assert.equal(jobs.length, 2);
+  checkGround(back);
+});
+
+test("at exactly 32 m the synchronous fallback sends no worker request and straight walking resumes prefetch", async t => {
+  const { physics, origin, at, jobs, checkGround } = controlledTerrain(t, "miller");
+  // Solve R * sin(angle) = 32 for the x coordinate on the origin's tangent plane.
+  const edge = at(32 / Math.sqrt(1 - (32 / origin.y) ** 2));
+  assert.equal(edge.clone().sub(origin).projectOnPlane(edge.clone().normalize()).length(), 32);
+  assert.equal(physics.ensureTerrain(edge, origin), true);
+  assert.equal(jobs.length, 0);
+  assert(physics.terrainPatch.centerRadialM.distanceTo(edge) < 0.001);
+  checkGround(edge);
+  assert.equal(physics.ensureTerrain(at(40.1), origin), false);
+  const ready = await jobs[0]();
+  assert.equal(physics.ensureTerrain(at(47.99), origin), false);
+  const crossing = at(48.01);
+  assert.equal(physics.ensureTerrain(crossing, origin), true);
+  assert(physics.terrainPatch.vertices === ready.vertices);
+  assert.equal(jobs.length, 1);
+  checkGround(crossing);
 });
 
 test("floating origin translates every rigid body and standalone collider without changing distances, rotations or velocities", () => {

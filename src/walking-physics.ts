@@ -26,6 +26,7 @@ export const CHARACTER_CENTER_HEIGHT_M = CHARACTER_RADIUS_M + CHARACTER_HALF_SEG
 export const WALKING_PATCH_HALF_EXTENT_M = PATCH_HALF_EXTENT_M;
 export const WALKING_PATCH_SPACING_M = PATCH_SPACING_M;
 const PATCH_REFRESH_DISTANCE_M = 16;
+const PATCH_SYNC_DISTANCE_M = 32;
 const GROUND_RAY_EDGE_BIAS_M = 0.00001;
 export const CAMERA_COLLISION_RADIUS_M = 0.2;
 const CAMERA_TERRAIN_GAP_M = 0.02;
@@ -82,6 +83,7 @@ export class WalkingPhysics {
   private generation = 0;
   private disposed = false;
   private readonly lastRadial = new THREE.Vector3();
+  private readonly terrainUp = new THREE.Vector3();
   private readonly terrainDelta = new THREE.Vector3();
   private readonly terrainTravel = new THREE.Vector3();
   readonly config: WorldConfig;
@@ -122,14 +124,16 @@ export class WalkingPhysics {
 
 
   ensureTerrain(radialM: THREE.Vector3, originRadialM: THREE.Vector3, force = false) {
-    const up = this.terrainTravel.copy(radialM).normalize();
+    const up = this.terrainUp.copy(radialM).normalize();
     const displacement = this.terrainDelta.copy(radialM).sub(this.terrainPatch?.centerRadialM ?? radialM).projectOnPlane(up);
     const distance = displacement.length();
     const movingAway = this.terrainTravel.copy(radialM).sub(this.lastRadial).dot(displacement) > 0;
     this.lastRadial.copy(radialM);
     if (!force && this.terrainPatch) {
-      if (this.worker && movingAway && distance >= 8 && !this.building && !this.pendingBuild) {
-        const predicted = radialM.clone().addScaledVector(displacement.normalize(), 16);
+      // At the safety limit a synchronous rebuild would invalidate a new request immediately.
+      if (this.worker && movingAway && distance >= PATCH_REFRESH_DISTANCE_M / 2 && distance < PATCH_SYNC_DISTANCE_M
+          && !this.building && !this.pendingBuild) {
+        const predicted = radialM.clone().addScaledVector(displacement.normalize(), PATCH_REFRESH_DISTANCE_M);
         const generation = this.generation;
         this.building = true;
         void this.worker.build(predicted.toArray(), originRadialM.toArray()).then(result => {
@@ -141,12 +145,17 @@ export class WalkingPhysics {
       if (distance < PATCH_REFRESH_DISTANCE_M) return false;
       if (this.pendingBuild) {
         const result = this.pendingBuild; this.pendingBuild = undefined;
-        const ahead = new THREE.Vector3().fromArray(result.centerRadialM).sub(radialM).projectOnPlane(radialM.clone().normalize()).length();
-        if (ahead < 32) { this.installTerrain(result, originRadialM); return true; }
+        // A turn can put the prediction behind the walker. Compare both centres
+        // in the same tangent plane so climbing a slope does not shrink coverage.
+        const ahead = this.terrainTravel.fromArray(result.centerRadialM).sub(radialM).projectOnPlane(up).length();
+        if (ahead < distance && ahead < PATCH_SYNC_DISTANCE_M) {
+          this.installTerrain(result, originRadialM);
+          return true;
+        }
       }
       // Retain valid collision underfoot while the worker prepares its successor.
       // Reversals, fast relocation, slow/failed workers have a synchronous safety fallback.
-      if (this.worker && distance < 32) return false;
+      if (this.worker && distance < PATCH_SYNC_DISTANCE_M) return false;
     }
     ++this.generation; this.pendingBuild = undefined; this.building = false;
     this.installTerrain(buildWalkingTerrain(this.config, this.bodyId, radialM.toArray(), originRadialM.toArray()), originRadialM);
