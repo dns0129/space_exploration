@@ -4,6 +4,7 @@ import type { WorldConfig } from "../shared/flight-state.mjs";
 import { buildWalkingTerrain, terrainTopology, PATCH_HALF_EXTENT_M, PATCH_SPACING_M } from "./walking-terrain.ts";
 import type { TerrainBuild } from "./walking-terrain.ts";
 import type { BodyId } from "./solar-system";
+import { LANDER_METRES_PER_UNIT, LANDING_STRUTS, PAD_HALF_LENGTH, PAD_HALF_WIDTH } from "./landing-gear.ts";
 
 // The compatibility distribution embeds its WASM, including in the offline HTML.
 let initialization: Promise<void> | undefined;
@@ -29,6 +30,22 @@ const GROUND_RAY_EDGE_BIAS_M = 0.00001;
 export const CAMERA_COLLISION_RADIUS_M = 0.2;
 const CAMERA_TERRAIN_GAP_M = 0.02;
 const CAMERA_SWEEP_RETREAT_M = 0.001;
+const PAD_X_M = PAD_HALF_WIDTH * LANDER_METRES_PER_UNIT;
+const PAD_Z_M = PAD_HALF_LENGTH * LANDER_METRES_PER_UNIT;
+const PAD_BEVEL_M = 0.25;
+const STRUT_HEIGHT_M = 6;
+const CHARACTER_HEIGHT_M = CHARACTER_CENTER_HEIGHT_M + CHARACTER_RADIUS_M + CHARACTER_HALF_SEGMENT_M;
+
+interface ParkedLander {
+  footPlaneM: THREE.Vector3;
+  orientation: THREE.Quaternion;
+}
+
+interface NearbyGear extends ParkedLander {
+  up: THREE.Vector3;
+  shape: Rapier.RoundCuboid;
+  posts: Map<number, Rapier.Collider>;
+}
 
 /** Vertices are in the same metre frame as the character and are used verbatim by rendering. */
 export interface WalkingTerrainPatch {
@@ -55,6 +72,7 @@ export class WalkingPhysics {
   readonly controller: Rapier.KinematicCharacterController;
   terrainPatch!: WalkingTerrainPatch;
   private terrainCollider?: Rapier.Collider;
+  private gear?: NearbyGear;
   private patchRevision = 0;
   collisionCount = 0;
   terrainWorkerState = 'fallback';
@@ -69,7 +87,7 @@ export class WalkingPhysics {
   readonly config: WorldConfig;
   readonly bodyId: BodyId;
 
-  constructor(config: WorldConfig, bodyId: BodyId) {
+  constructor(config: WorldConfig, bodyId: BodyId, lander?: ParkedLander) {
     this.config = config;
     this.bodyId = bodyId;
     if (!initialized) throw new Error("Call initializeWalkingPhysics before creating the walking physics scene");
@@ -83,6 +101,13 @@ export class WalkingPhysics {
     this.controller.setMinSlopeSlideAngle(50 * Math.PI / 180);
     this.controller.disableAutostep();
     this.controller.disableSnapToGround();
+    if (lander) this.gear = {
+      footPlaneM: lander.footPlaneM.clone(), orientation: lander.orientation.clone(),
+      up: new THREE.Vector3(0, 1, 0).applyQuaternion(lander.orientation), posts: new Map(),
+      // Extend the end caps beyond the active vertical interval so a post
+      // never becomes a separate floor under the player's feet.
+      shape: new RAPIER.RoundCuboid(PAD_X_M - PAD_BEVEL_M, STRUT_HEIGHT_M, PAD_Z_M - PAD_BEVEL_M, PAD_BEVEL_M),
+    };
     if (typeof Worker !== 'undefined' && typeof document !== 'undefined') {
       this.terrainWorkerState = 'warming';
       void import('./walking-terrain-worker').then(async ({ WalkingTerrainWorker }) => {
@@ -156,8 +181,43 @@ export class WalkingPhysics {
     this.world.propagateModifiedBodyPositionsToColliders();
   }
 
+  /** Only the sides of the parked supports block movement. The capsule must
+   * still rest on terrain, including when the ship spans uneven ground. */
+  private updateLandingGear(feetM: THREE.Vector3) {
+    const gear = this.gear;
+    if (!gear) return;
+    // Hysteresis keeps the three obstacles out of long walks and distant saves.
+    const range = gear.posts.size ? 24 : 16;
+    const near = feetM.distanceToSquared(gear.footPlaneM) <= range * range;
+    if (!near && !gear.posts.size) return;
+    const height = feetM.dot(gear.up) - gear.footPlaneM.dot(gear.up);
+    if (!near || height + CHARACTER_HEIGHT_M < 0 || height > STRUT_HEIGHT_M) {
+      if (gear.posts.size) {
+        for (const post of gear.posts.values()) this.world.removeCollider(post, false);
+        gear.posts.clear();
+        this.refreshQueries();
+      }
+      return;
+    }
+    if (gear.posts.size === LANDING_STRUTS.length) return;
+    const before = gear.posts.size;
+    for (let i = 0; i < LANDING_STRUTS.length; i++) {
+      if (gear.posts.has(i)) continue;
+      const [x, z] = LANDING_STRUTS[i];
+      const position = new THREE.Vector3(x * LANDER_METRES_PER_UNIT, STRUT_HEIGHT_M / 2, z * LANDER_METRES_PER_UNIT)
+        .applyQuaternion(gear.orientation).add(gear.footPlaneM);
+      // A pre-collision save can be inside a strut. Allow an unobstructed exit
+      // only for actual overlap, not a new save resting against the bevel.
+      if (this.collider.intersectsShape(gear.shape, position, gear.orientation)) continue;
+      gear.posts.set(i, this.world.createCollider(new RAPIER.ColliderDesc(gear.shape)
+        .setTranslation(position.x, position.y, position.z).setRotation(gear.orientation)));
+    }
+    if (before !== gear.posts.size) this.refreshQueries();
+  }
+
   move(feetM: THREE.Vector3, up: THREE.Vector3, orientation: THREE.Quaternion, desiredM: THREE.Vector3, dt: number) {
     this.setFeet(feetM, up, orientation);
+    this.updateLandingGear(feetM);
     this.world.timestep = dt;
     this.controller.computeColliderMovement(this.collider, desiredM);
     const movement = new THREE.Vector3().copy(this.controller.computedMovement());
@@ -194,6 +254,7 @@ export class WalkingPhysics {
 
   /** Translation only: no velocities, rotations, collider shapes or handles are changed. */
   shiftOrigin(shiftM: THREE.Vector3) {
+    this.gear?.footPlaneM.sub(shiftM);
     const velocities: { body: Rapier.RigidBody; linear: Rapier.Vector; angular: Rapier.Vector }[] = [];
     this.world.forEachRigidBody(body => {
       velocities.push({ body, linear: { ...body.linvel() }, angular: { ...body.angvel() } });
@@ -222,7 +283,8 @@ export class WalkingPhysics {
   groundDistanceM(feetM: THREE.Vector3, up: THREE.Vector3) {
     const origin = feetM.clone().addScaledVector(up, 2), down = up.clone().negate();
     const cast = (point: THREE.Vector3) => this.world.castRay(
-      new RAPIER.Ray(point, down), 10000, true, undefined, undefined, this.collider);
+      new RAPIER.Ray(point, down), 10000, true, undefined, undefined, this.collider, undefined,
+      collider => collider.handle === this.terrainCollider?.handle);
     const hit = cast(origin);
     if (hit) return hit.timeOfImpact - 2;
     // An exact ray through a shared trimesh vertex may miss every adjoining
@@ -273,5 +335,5 @@ export class WalkingPhysics {
     this.world.timestep = dt;
   }
 
-  dispose() { this.disposed = true; ++this.generation; this.worker?.dispose(); this.world.free(); }
+  dispose() { this.disposed = true; ++this.generation; this.worker?.dispose(); this.gear = undefined; this.world.free(); }
 }

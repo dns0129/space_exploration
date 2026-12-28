@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { cloneHullFinish } from "./hull-geometry.ts";
 import { ShipPanels } from "./ship-finish.ts";
 import { createExhaust, ENGINE_X, ENGINE_Y } from "./ship-exhaust.ts";
+import { LANDING_STRUTS, PAD_HALF_LENGTH, PAD_HALF_WIDTH } from "./landing-gear.ts";
 
 export const SHIP_LENGTH_KM = 10;
 type Point = [number, number, number];
@@ -197,9 +198,9 @@ function landingGear(parts: ShipPanels) {
   const gear = new THREE.Group();
   gear.name = "Hydraulic landing gear";
   const up = new THREE.Vector3(0, 1, 0);
-  const pad = [[-0.044, -0.077], [0.044, -0.077], [0.059, -0.062], [0.059, 0.062],
-    [0.044, 0.077], [-0.044, 0.077], [-0.059, 0.062], [-0.059, -0.062]];
-  for (const [x, z] of [[-0.42, 0.15], [0.42, 0.15], [0, -0.4]]) {
+  const pad = [[-0.044, -PAD_HALF_LENGTH], [0.044, -PAD_HALF_LENGTH], [PAD_HALF_WIDTH, -0.062], [PAD_HALF_WIDTH, 0.062],
+    [0.044, PAD_HALF_LENGTH], [-0.044, PAD_HALF_LENGTH], [-PAD_HALF_WIDTH, 0.062], [-PAD_HALF_WIDTH, -0.062]];
+  for (const [x, z] of LANDING_STRUTS) {
     parts.box([0.079, 0.109, 0.094], [x, -0.1, z], "frame");
     parts.add(new THREE.CylinderGeometry(0.029, 0.032, 0.105, 12, 1, true), "steel", [x, -0.19, z]);
     parts.add(new THREE.CylinderGeometry(0.019, 0.019, 0.149, 12, 1, true), "brass", [x, -0.294, z]);

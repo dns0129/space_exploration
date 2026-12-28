@@ -7,6 +7,7 @@ import type { BodyId } from "./solar-system";
 import type { FlightInput, ShipDynamics } from "./ship-dynamics";
 import { WalkingPhysics, CAMERA_COLLISION_RADIUS_M, WALKING_PATCH_SPACING_M } from "./walking-physics.ts";
 import type { WalkingTerrainPatch } from "./walking-physics.ts";
+import { LANDER_FOOT_DROP_M } from "./landing-gear.ts";
 export { initializeWalkingPhysics } from "./walking-physics.ts";
 
 export const BOARD_DISTANCE_M = 12;
@@ -265,7 +266,12 @@ export class WalkingDynamics {
       this.rebaseRevision++;
       this.updatePosition();
     }
-    this.physics = new WalkingPhysics(this.config, this.bodyId!);
+    // Match the parked mesh even for an older save with a tilted hull.
+    const groundM = this.localShipPositionM.clone().add(this.boardingOffsetM);
+    const radial = this.anchorRadialM.clone().normalize();
+    const footPlaneM = groundM.addScaledVector(radial, LANDER_FOOT_DROP_M)
+      .add(new THREE.Vector3(0, -LANDER_FOOT_DROP_M, 0).applyQuaternion(ship.orientation));
+    this.physics = new WalkingPhysics(this.config, this.bodyId!, { footPlaneM, orientation: ship.orientation });
     this.physics.ensureTerrain(this.radialM, this.anchorRadialM.clone().add(this.localOriginOffsetM), true);
     this.physics.setFeet(this.localPositionM, this.outward, this.orientation);
   }
