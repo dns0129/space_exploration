@@ -189,7 +189,9 @@ test("standalone server serves only the game document and API, never save files"
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const url = `http://127.0.0.1:${server.address().port}`;
-  assert.equal((await fetch(url)).status, 200);
+  const entry = await fetch(url);
+  assert.equal(entry.status, 200);
+  assert.equal(entry.headers.get("server-timing"), "voyager");
   assert.equal((await fetch(url + "/private.json")).status, 404);
 });
 test("thrust, six-axis orientation, inertia and braking change the actual ship state", () => {

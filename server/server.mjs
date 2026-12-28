@@ -172,6 +172,8 @@ export function createVoyagerServer({
         "Cache-Control": /\/(assets|terrain)\//.test(pathname) ? 'public, max-age=31536000, immutable' : 'no-cache',
         "ETag": etag,
         "Vary": 'Accept-Encoding',
+        // Let offline HTML clients recognize the bundled API without a probe.
+        ...(path.endsWith(".html") ? { "Server-Timing": "voyager" } : {}),
         ...(compressed ? { 'Content-Encoding': 'gzip' } : { 'Content-Length': info.size }),
       };
       if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); res.end(); return; }

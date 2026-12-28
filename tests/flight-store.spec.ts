@@ -24,16 +24,16 @@ test("重新连接保留尚未同步的较新本机检查点，同步确认后�
   expect(result.final).toEqual({ ...checkpoint, elapsed: 59 });
 });
 
-async function seedCheckpoint(page: Page) {
+async function seedCheckpoint(page: Page, id = "earth") {
   const world = await (await page.request.get("/api/world")).json();
-  const body = world.bodies.find((candidate: any) => candidate.id === "earth");
+  const body = world.bodies.find((candidate: any) => candidate.id === id);
   const height = terrainHeightKm(body.id, [0, 0, -1]) + LANDING_CLEARANCE_KM;
   const checkpoint = {
     version: 2, worldLayoutVersion: world.layoutVersion, terrainVersion: TERRAIN_VERSION,
     position: [body.position[0], body.position[1], body.position[2] - body.radius - height / world.unitsKm],
     velocity: [0, 0, 0], orientation: [-Math.SQRT1_2, 0, 0, Math.SQRT1_2],
     target: body.id, camera: "chase", assist: true, elapsed: 42,
-    systemId: "solar", landedBody: body.id,
+    systemId: body.systemId ?? "solar", landedBody: body.id,
   };
   await page.request.get("/api/flight/save");
   expect((await page.request.post("/api/flight/save", { data: checkpoint })).ok()).toBe(true);
@@ -43,6 +43,51 @@ async function seedCheckpoint(page: Page) {
   await page.goto("/api/world");
   return saved;
 }
+
+test("断开外网仍可从本机运行的游戏服务器读写曼恩星存档", async ({ page }) => {
+  const checkpoint = await seedCheckpoint(page, "mann");
+  const result = await page.evaluate(async () => {
+    // Losing Wi-Fi need not take the local server down. Only change the
+    // browser's connectivity hint so the real loopback requests can complete.
+    Object.defineProperty(navigator, "onLine", { get: () => false });
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const store = new FlightStore();
+    await store.connect();
+    const saved = await store.read();
+    if (!saved) throw new Error("未能读取本机服务器存档");
+    const source = await store.save({ ...saved, elapsed: 64 });
+    return { saved, source, connected: store.online };
+  });
+  expect(result).toEqual({ saved: checkpoint, source: "server", connected: true });
+  const latest = await (await page.request.get("/api/flight/save")).json();
+  expect(latest.state).toEqual({ ...checkpoint, elapsed: 64 });
+});
+
+test("断网时单文件只连接随包启动的本机服务，静态副本不请求 API", async ({ page }) => {
+  const checkpoint = await seedCheckpoint(page, "miller");
+  await page.route("**/__embedded/*", route => route.fulfill({
+    contentType: "text/html",
+    headers: route.request().url().endsWith("/server") ? { "Server-Timing": "voyager" } : {},
+    body: '<!doctype html><script type="application/json" id="canonical-height-data">{}</script>',
+  }));
+  const requests: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/")) requests.push(path);
+  });
+  for (const mode of ["static", "server"]) {
+    await page.goto("/__embedded/" + mode);
+    const result = await page.evaluate(async () => {
+      Object.defineProperty(navigator, "onLine", { get: () => false });
+      const { FlightStore } = await import("/src/flight-store.ts");
+      const store = new FlightStore();
+      await store.connect();
+      return store.online ? store.read() : null;
+    });
+    expect(result).toEqual(mode === "server" ? checkpoint : null);
+    expect(requests).toEqual(mode === "server" ? ["/api/world", "/api/flight/save"] : []);
+  }
+});
 
 for (const delay of [3000, 6000]) {
   test(`主线程忙碌 ${delay / 1000} 秒仍读取已经到达的有效存档`, async ({ page }) => {

@@ -13,6 +13,19 @@ async function prepareSavedTerrain(value: unknown) {
 const key = "voyager-flight-v1";
 const pendingKey = "voyager-flight-pending-sync";
 
+function canTryServer() {
+  if (navigator.onLine) return true;
+  // Losing the internet connection does not take a loopback server down.
+  const host = location.hostname;
+  if (host !== "localhost" && host !== "[::1]" && !/^127(?:\.\d{1,3}){3}$/.test(host))
+    return false;
+  // An embedded copy may also have been opened from a plain static preview.
+  // While offline, only probe its API if our server delivered the document.
+  if (!document.getElementById("canonical-height-data")) return true;
+  const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  return !!navigation?.serverTiming?.some(metric => metric.name === "voyager");
+}
+
 async function fetchWithDeadline<T>(
   path: string,
   timeoutMs: number,
@@ -47,7 +60,7 @@ export class FlightStore {
     if (import.meta.env.VITE_PUBLIC_SITE === "true" || !["http:", "https:"].includes(location.protocol))
       return world;
     this.serverUnconfirmed = true;
-    if (!navigator.onLine) return world;
+    if (!canTryServer()) return world;
     try {
       const config = await fetchWithDeadline(
         "/api/world", 2500,
@@ -66,7 +79,7 @@ export class FlightStore {
   async read(): Promise<FlightState | null> {
     await this.writes;
     let readError = this.serverUnconfirmed;
-    if (!navigator.onLine && this.online) {
+    if (this.online && !canTryServer()) {
       readError = true;
       this.serverUnconfirmed = true;
       this.online = false;
@@ -115,7 +128,7 @@ export class FlightStore {
     return writing;
   }
   private async write(state: FlightState): Promise<"server" | "local"> {
-    if (!navigator.onLine) this.online = false;
+    if (this.online && !canTryServer()) this.online = false;
     await prepareSavedTerrain(state);
     const safe = validateFlightState(state);
     if (!safe) throw new Error("Invalid flight state");
