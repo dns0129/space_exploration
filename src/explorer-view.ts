@@ -6,6 +6,8 @@ import type { WalkingDynamics } from "./walking-dynamics";
 import { METRES_PER_KILOMETRE } from "../shared/spatial-frame.mjs";
 import { LANDING_CLEARANCE_KM } from "../shared/surface.mjs";
 
+const hullCameraGapM = 0.25;
+
 /** Metre-scale surface assets share the terrain depth buffer and the floating metre origin used by Rapier. */
 export class ExplorerView {
   readonly group = new THREE.Group();
@@ -138,6 +140,8 @@ export class ExplorerView {
       camera.position.add(this.localShift.copy(shipLocal).sub(this.previousShipLocalM));
     this.previousShipLocalM.copy(shipLocal);
     this.hasLocalCamera = true;
+    // Leave a little hysteresis as the follow camera clears the helmet.
+    const suitClearanceM = this.astronaut.visible || immediate ? 0.6 : 0.75;
     this.astronaut.visible = view === "third";
     if (!paused) this.stride += dt * walker.speedMps * (walker.gravity < 3 ? 1.5 : 2.3);
     if (this.astronaut.visible) {
@@ -175,22 +179,29 @@ export class ExplorerView {
     camera.position.lerp(destination, immediate || view === "first" ? 1 : 1 - Math.exp(-dt * 12));
     // A long walk no longer needs to update or raycast the distant hull.
     const distance = camera.position.distanceTo(eye);
-    const reach = this.landerRadiusM + distance;
-    if (view === "third" && eye.distanceToSquared(this.lander.group.position) <= reach * reach) {
+    const reach = this.landerRadiusM + distance + hullCameraGapM;
+    const nearLander = view === "third" && eye.distanceToSquared(this.lander.group.position) <= reach * reach;
+    if (nearLander && distance > 1e-6) {
       // Retract the follow camera before a landing strut or hull can cover the explorer.
       this.lander.group.updateWorldMatrix(true, true);
       const ray = this.ray.copy(camera.position).sub(eye);
       this.cameraRay.set(eye, ray.normalize());
-      this.cameraRay.far = distance;
+      // Include the clearance in the query even on interpolated frames when
+      // the camera centre is still just short of the underside.
+      this.cameraRay.far = distance + hullCameraGapM;
       // The surface instance contains only the solid hull and deployed gear.
       this.cameraHits.length = 0;
       const hit = this.cameraRay.intersectObject(this.lander.group, true, this.cameraHits)[0];
-      if (hit) camera.position.copy(eye).addScaledVector(ray, Math.max(0.35, hit.distance - 0.25));
+      if (hit) camera.position.copy(eye).addScaledVector(ray, Math.max(0, hit.distance - hullCameraGapM));
     }
     // Resolve the final interpolated camera against the exact visible Rapier
     // triangles, including hills along the eye-to-camera boom. A separate
     // analytical floor cannot detect an intervening ridge or its triangle edges.
     camera.position.copy(walker.constrainCamera(eye, camera.position));
+    // A jump under the keel may leave only centimetres behind the eye.
+    // Temporarily omit the suit without changing the selected camera mode.
+    if (nearLander && camera.position.distanceToSquared(eye) < suitClearanceM * suitClearanceM)
+      this.astronaut.visible = false;
     camera.up.copy(up);
     camera.lookAt(this.lookTarget.copy(eye).addScaledVector(forward, 8));
     if (Math.abs(camera.fov - 65) > 0.01 || camera.near !== 0.03) {
