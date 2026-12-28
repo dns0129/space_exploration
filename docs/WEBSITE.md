@@ -128,7 +128,7 @@ npm run test:site   # 构建后，验证部署路径下的桌面与手机浏览�
 
 最新离线包发布在同一网站的 `downloads/voyager-warp.zip`，从首页“下载离线版”进入。`build:site` 从当前源码重新导出单文件 HTML 与 ZIP，并随 Pages 构建一起发布。`version.json` 记录该下载包的字节数、SHA-256 与同一 Git 提交。生成的大包位于忽略的 `dist-standalone/`，仓库原来的 ZIP 及前三阶段下载继续作为历史存档保留。
 
-单文件版把每张贴图放在独立的 HTML 数据块中。游戏读取某个天体的贴图时才提取对应数据，启动时可省去编译大型 JavaScript 字符串的开销。导出后运行 `node scripts/verify-standalone.mjs --textures-only` 可逐张核对原始文件与全部嵌入分辨率的字节。完整检查运行 `node scripts/verify-standalone.mjs`，包括断网后浏览其他航区，以及用 `file://` 打开曼恩星、着陆、离舱、保存、重新载入和起飞。可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定支持 WebGL2 与本地文件的 Chromium。
+单文件版把每张贴图放在独立的 HTML 数据块中。支持快速 Base64 转换的浏览器在解析页面时把各数据块逐个转成 Blob，等选中天体后再解码所需的图片。旧浏览器可继续从内嵌数据地址读取。若浏览器允许创建 Blob 地址却禁止显示其中的图片，游戏会为受影响的图片恢复数据地址。导出后运行 `node scripts/verify-standalone.mjs --textures-only` 可逐张核对原始文件与全部嵌入分辨率的字节。完整检查运行 `node scripts/verify-standalone.mjs`，包括断网后浏览其他航区，以及用 `file://` 打开曼恩星、着陆、离舱、保存、重新载入和起飞。可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定支持 WebGL2 与本地文件的 Chromium。
 
 ## 实时画质与资源目录版
 
