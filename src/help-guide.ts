@@ -24,7 +24,7 @@ export function helpGuide(closeIcon: string) {
           <summary>飞船驾驶与着陆</summary>
           <dl class="guide">
             <div><dt>远航</dt><dd>选择目的地，点击“对准目标”后前进，或按 <kbd>J</kbd> 跃迁。暂停时可点“继续并跃迁”。</dd></div>
-            <div><dt>自动着陆</dt><dd>接近固体天体后按 <kbd>L</kbd> 下降。刹车或手动操纵可中止。停稳后按 <kbd>E</kbd> 离舱，<kbd>L</kbd> 或 <kbd>R</kbd> 起飞。</dd></div>
+            <div><dt>自动起降</dt><dd>接近固体天体后按 <kbd>L</kbd> 下降。停稳后按 <kbd>E</kbd> 离舱，<kbd>L</kbd> 或 <kbd>R</kbd> 起飞。自动起降时轻按空格或点“刹车”可中止。</dd></div>
             <div><dt>前进 / 减速</dt><dd><kbd>W</kbd> / <kbd>S</kbd> 停稳后继续按 S 倒车。</dd></div>
             <div><dt>平移 / 升降</dt><dd><kbd>A</kbd> <kbd>D</kbd> 平移，<kbd>R</kbd> <kbd>F</kbd> 升降。</dd></div>
             <div><dt>转向 / 翻滚</dt><dd>鼠标指向、方向键或触屏拖动。空中按 <kbd>Q</kbd> <kbd>E</kbd> 翻滚。</dd></div>

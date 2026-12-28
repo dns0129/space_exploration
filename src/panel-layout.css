@@ -304,6 +304,7 @@
 .observatory .flight-ui #flight-exit { background: #145143; border-color: #8cdbbc82; color: #d6fff1; }
 .observatory .flight-ui #flight-exit:hover:not(:disabled) { background: #1a6854; }
 .observatory .flight-ui #flight-exit kbd { color: #ccffed; }
+.observatory .flight-ui #flight-exit:disabled kbd { display: none; }
 @media (pointer: coarse) {
   .observatory .flight-ui #flight-exit kbd { display: none; }
 }
@@ -335,7 +336,15 @@
     #flight-save-note { display: block; grid-column: span 4; align-self: center; }
   }
 }
-.flight-toolbar #flight-pause[aria-pressed="true"] { border-color: #ffc38580; background: #624329aa; color: #ffe3c0; }
+#flight-ui #flight-pause[aria-pressed="true"] { border-color: #ffc38580; background: #49341bee; color: #ffe3c0; }
+.ui-dock-right > #flight-pause { order: -3; flex: none; min-height: 38px; pointer-events: auto; }
+/* On a phone the surface readouts fill the entire dock. Keep the original
+   resume control within the first screen, including after an automatic pause. */
+@media (max-width: 800px), (max-height: 620px), (pointer: coarse) {
+  .ui-workspace-flight:not(.ui-compact) .flight-toolbar:has(#flight-pause[aria-pressed="true"]) {
+    order: -2;
+  }
+}
 .observatory .flight-title h2, .ui-panel:is(.flight-title,.warp-engine,.flight-surface,.walking-panel) .eyebrow { display: none; }
 .flight-title #flight-status, .flight-title #flight-system { display: block; margin-top: 4px; font-size: 12px; color: #c8dfef; }
 .flight-title #flight-status { color: var(--ui-accent); }

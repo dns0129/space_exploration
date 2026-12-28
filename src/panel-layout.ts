@@ -42,6 +42,21 @@ function panelButton(label: string) {
   return button;
 }
 
+/** Keep the same resume action reachable when either the pause state or
+ * the toolbar disclosure changes, including a return from compact mode. */
+export function positionPauseButton() {
+  const button = document.getElementById("flight-pause");
+  const toolbar = document.querySelector<HTMLElement>(".flight-toolbar");
+  const dock = toolbar?.closest<HTMLElement>(".ui-dock-right");
+  if (!button || !toolbar || !dock) return;
+  if (button.getAttribute("aria-pressed") === "true" && toolbar.dataset.collapsed === "true") {
+    if (button.parentElement !== dock) dock.prepend(button);
+  } else if (button.parentElement === dock) {
+    toolbar.querySelector("#flight-save-note")!.before(button);
+  }
+  dock.scrollTop = 0;
+}
+
 /** Keep the existing controls and handlers; only their layout and disclosure change. */
 export class PanelLayout {
   private observe: Workspace;
@@ -243,6 +258,8 @@ export class PanelLayout {
     body.inert = !expanded;
     body.setAttribute("aria-hidden", String(!expanded));
     panel.dataset.collapsed = String(!expanded);
+    if (panel.dataset.panel === "toolbar" && document.getElementById("flight-pause")?.getAttribute("aria-pressed") === "true")
+      positionPauseButton();
     toggle.setAttribute("aria-expanded", String(expanded));
     toggle.setAttribute("aria-label", `${expanded ? "收起" : "展开"}${toggle.firstElementChild!.textContent}`);
     if (panel === this.settings) {

@@ -202,3 +202,78 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
     await expect(hud).toHaveAttribute("aria-pressed", "true");
   }
 });
+
+test("手机地表关闭指南后可直接继续，返舱和回星图保留驾驶控制的折叠状态", async ({ page }, info) => {
+  test.skip(info.project.name !== "mobile", "使用手机触屏和窄屏布局");
+  test.setTimeout(180_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const portrait = { width: 320, height: 568 };
+  const landscape = { width: 568, height: 320 };
+  await page.setViewportSize(portrait);
+  await page.addInitScript(() => localStorage.setItem("voyager-graphics-v2", JSON.stringify({
+    baseQuality: "standard", preset: "standard", renderScale: 0.5,
+  })));
+  await page.goto("/#map=black-hole&orbit=miller");
+  await page.locator("#map-land").tap();
+  await expect(page.locator("#flight-ui")).toHaveAttribute("data-landed", "true", { timeout: 90_000 });
+  const pause = page.locator("#flight-pause");
+  const exit = page.locator("#flight-exit");
+  const land = page.locator("#flight-land");
+  const toolbar = page.locator('[data-panel="toolbar"]');
+  const toggle = toolbar.locator(".ui-panel-toggle");
+  const useGuide = async (label: string) => {
+    await page.locator("#help").tap();
+    await page.getByRole("button", { name: "关闭操作指南" }).tap();
+    await expect(page.locator("#help-dialog")).toBeHidden();
+    await expect(pause).toHaveText(label);
+    // Check before tapping. Playwright would otherwise scroll the dock for us.
+    await expectReachable(page, "#flight-pause");
+  };
+
+  await useGuide("继续航行");
+  await expect(exit).toBeDisabled();
+  await expect(exit).toHaveAccessibleName("继续航行后离舱");
+  await expect(page.locator("#walking-hint")).toContainText("继续航行");
+  await expect(land).toHaveText("继续并起飞");
+  await page.setViewportSize(landscape);
+  await expectReachable(page, "#flight-pause");
+  await pause.tap();
+  await expectReachable(page, "#flight-exit");
+  await expect(exit).toHaveAccessibleName("离开飞船");
+  await exit.tap();
+  await expect(land).toHaveText("返回飞船");
+
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  // Leaving compact mode reapplies the original folded toolbar. The
+  // existing resume control must stay outside its inert body at that point.
+  const compact = page.locator("#focus-hud");
+  await compact.tap();
+  await expect(compact).toHaveAttribute("aria-pressed", "true");
+  await useGuide("继续探索");
+  await compact.tap();
+  await expect(compact).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toolbar.locator(".ui-panel-body")).toHaveJSProperty("inert", true);
+  await expect(page.locator(".ui-dock-right > #flight-pause")).toHaveCount(1);
+  await expectReachable(page, "#flight-pause");
+  await expect(land).toBeDisabled();
+  await expect(page.locator("#walking-hint")).toContainText("继续探索");
+  await page.setViewportSize(portrait);
+  await expectReachable(page, "#flight-pause");
+  await pause.tap();
+  await expect(toolbar.locator("#flight-pause")).toHaveText("暂停探索");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(land).toHaveText("返回飞船");
+  await land.tap();
+  await expect(land).toHaveText("起飞");
+
+  await useGuide("继续航行");
+  await expect(page.locator(".ui-dock-right > #flight-pause")).toHaveCount(1);
+  await page.locator("#mode-observe").tap();
+  await expect(page.locator("#star-map")).toBeVisible();
+  await expect(page.locator("#map-land")).toHaveAttribute("aria-label", "在米勒星降落探索");
+  await expect(toolbar.locator("#flight-pause")).toHaveCount(1);
+  await expect(pause).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+});

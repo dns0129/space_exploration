@@ -1,5 +1,6 @@
 import type { RenderQuality } from "./earth-detail";
 import { FlightStore } from "./flight-store";
+import { positionPauseButton } from "./panel-layout";
 import { fitFlightTarget, type FlightViewBounds } from "./flight-target";
 import { BOARD_DISTANCE_M } from "./walking-dynamics";
 import { publishAttribute, publishMetric } from "./render-metrics";
@@ -100,7 +101,7 @@ export class FlightInterface {
   <aside id="flight-propulsion" class="flight-propulsion" data-mode="space" data-band="cruise" aria-label="引擎航速"><label for="flight-engine-slider" class="flight-propulsion-reading"><strong id="flight-engine-band">巡航档</strong><span><small>目标</small> <output id="flight-target-speed">100</output><small id="flight-target-speed-unit"> km/s</small></span></label><input id="flight-engine-slider" type="range" min="0" max="500" step="0.1" value="100" aria-label="目标航速"><div id="flight-engine-bands" class="flight-engine-bands" aria-label="航速档位">${PROPULSION_BANDS.map(band => `<button type="button" data-engine-band="${band.id}" title="${band.name} · ${band.minKm.toLocaleString("zh-CN")}–${band.maxKm.toLocaleString("zh-CN")} km/s">${({ maneuver: "1–<wbr>100", cruise: "100–<wbr>1千", transfer: "1千–<wbr>1万", planetary: "1–<wbr>5万", interstellar: "5–<wbr>15万" })[band.id]}</button>`).join("")}</div><small id="flight-engine-hint">W 推进 · 空格刹车</small></aside>
   <aside class="warp-engine" id="warp-engine" data-phase="ready" aria-label="跃迁引擎"><span class="eyebrow">HYPERDRIVE / 跃迁引擎</span><strong id="warp-label">引擎就绪</strong><div class="warp-track"><i id="warp-progress"></i></div><small id="warp-hint">选择目的地，按 J 蓄能启航</small><button id="warp-cancel" hidden>中止跃迁</button></aside>
   <aside id="flight-surface" class="flight-surface" data-phase="manual" aria-label="着陆系统"><span class="eyebrow">SURFACE / 着陆系统</span><strong id="flight-surface-state">手动航行</strong><b id="flight-surface-altitude">— m</b><small id="flight-atmosphere">真空环境</small><small id="flight-landing-hint">L 自动着陆</small></aside>
-  <aside id="walking-panel" class="walking-panel" data-active="false" data-grounded="true" aria-label="地表探索仪表" hidden><span class="eyebrow">EXPLORER / 地表探索</span><strong id="walking-planet">地球</strong><div class="walking-telemetry"><div><span>当地重力</span><b id="walking-gravity">— m/s²</b><small id="walking-gravity-relative">— 地球 g</small></div><div><span>移动速度</span><b id="walking-speed">0.0 m/s</b><small id="walking-grounded">在飞船内</small></div><div><span>距离飞船</span><b id="walking-distance">0.0 m</b><small>飞船停留原地</small></div></div><button id="flight-exit">离开飞船 <kbd>E</kbd></button><p id="walking-hint">着陆后可步行探索当地地形</p></aside>
+  <aside id="walking-panel" class="walking-panel" data-active="false" data-grounded="true" aria-label="地表探索仪表" hidden><span class="eyebrow">EXPLORER / 地表探索</span><strong id="walking-planet">地球</strong><div class="walking-telemetry"><div><span>当地重力</span><b id="walking-gravity">— m/s²</b><small id="walking-gravity-relative">— 地球 g</small></div><div><span>移动速度</span><b id="walking-speed">0.0 m/s</b><small id="walking-grounded">在飞船内</small></div><div><span>距离飞船</span><b id="walking-distance">0.0 m</b><small>飞船停留原地</small></div></div><button id="flight-exit"><span>离开飞船</span> <kbd>E</kbd></button><p id="walking-hint">着陆后可步行探索当地地形</p></aside>
   <div id="flight-deceleration" class="flight-deceleration" aria-hidden="true"><span>减速制动 / DECELERATING</span></div>
   <aside id="station-map" class="station-map" aria-label="星舰舱内导览" hidden><span class="eyebrow">TERRA / DECK 01</span><strong id="station-zone">停泊区</strong><svg viewBox="-18 -44 52 86" role="img" aria-label="停泊区经连接廊道通往驾驶室，右侧为观测舱"><path d="M-14 12H14V34H-14ZM-3 -18H3V12H-3ZM-14 -40H14V-18H-14ZM3 -14H27V10H3Z"/><text x="0" y="25">停泊区</text><text x="0" y="-27">驾驶室</text><text x="15" y="0">观测舱</text><circle id="station-map-position" cx="0" cy="24" r="1.5"/></svg><small>WASD 行走 · 跟随地面引导线</small></aside>
   <div class="flight-crosshair" aria-hidden="true"><i></i><b></b></div><div class="flight-aim" id="flight-aim" aria-hidden="true" hidden></div><div class="flight-marker" id="flight-marker" aria-hidden="true"><i></i><span>地球</span></div>
@@ -383,6 +384,8 @@ export class FlightInterface {
     this.walking = false;
     this.aboardStarship = false;
     this.paused = false;
+    $("#flight-pause").setAttribute("aria-pressed", "false");
+    positionPauseButton();
     this.landingPhase = "manual";
     this.warpPhase = "ready";
     this.trackedWalking = false;
@@ -591,7 +594,7 @@ export class FlightInterface {
     });
     reading("#flight-engine-hint", this.walking ? "返舱后可调节航速"
       : this.landingPhase !== "manual" || ["charging", "transit", "arrival"].includes(this.warpPhase) ? "辅助飞行 · 航速设定已保留"
-      : inputHint("W 推进 · 空格刹车", "按住「前进」推进，点「刹车」减速"));
+      : inputHint("W 推进 · 按住空格刹车", "按住「前进」推进，按住「刹车」减速"));
   }
   private camera() {
     if (this.scene?.walking) {
@@ -608,14 +611,17 @@ export class FlightInterface {
   }
   private syncPauseLabel() {
     reading("#flight-pause", `${this.paused ? "继续" : "暂停"}${this.scene?.walking ? "探索" : "航行"}`);
+    reading("#flight-exit span", this.paused ? "继续航行后离舱" : "离开飞船");
   }
   pause(paused: boolean) {
     if (!this.active) return;
     ++this.pauseRevision;
+    const wasPaused = this.paused;
     this.paused = paused;
     this.scene?.setFlightPaused(paused);
     this.syncPauseLabel();
     $("#flight-pause").setAttribute("aria-pressed", String(paused));
+    if (paused || wasPaused) positionPauseButton();
   }
   showBridgeEarthShot(returnToFlight = true): string | null {
     if (this.warpPhase !== "ready") return "请等待跃迁结束，再打开地球舷窗镜头";
@@ -733,7 +739,8 @@ export class FlightInterface {
     const transfer = this.scene?.pilotingStarship && stats.landingPhase === "manual" && !stats.landingBlockReason && !activeWarp;
     const docking = stats.target === "earth-station" && !aboard;
     if (!this.walking) {
-      const label = { landed: inputHint("起飞（L）", "起飞"), descending: inputHint("中止着陆（L）", "中止着陆"),
+      const label = { landed: this.paused ? inputHint("继续并起飞（L）", "继续并起飞") : inputHint("起飞（L）", "起飞"),
+        descending: inputHint("中止着陆（L）", "中止着陆"),
         ascending: inputHint("中止起飞（L）", "中止起飞"),
         manual: transfer ? "转乘穿梭机着陆" : docking ? "停泊并进入星舰（L）" : inputHint("自动着陆（L）", "自动着陆") }[stats.landingPhase];
       reading("#flight-land", label);
@@ -752,7 +759,9 @@ export class FlightInterface {
     } else {
       reading("#flight-surface-state", { manual: "手动航行", descending: "自动下降 · 起落架展开", landed: "已着陆 · 引擎待命", ascending: "起飞辅助 · 正在爬升" }[stats.landingPhase]);
       reading("#flight-surface-altitude", solid ? `离地 ${clearanceM} m` : "无固体地表");
-      reading("#flight-landing-hint", stats.landingPhase === "landed" ? `${parkedHint()} · 可保存地表位置`
+      reading("#flight-landing-hint", this.paused && stats.landingPhase !== "manual"
+        ? stats.landingPhase === "landed" ? "继续航行后可离舱" : "点「继续航行」恢复自动起降"
+        : stats.landingPhase === "landed" ? `${parkedHint()} · 可保存地表位置`
         : stats.landingPhase === "descending" || stats.landingPhase === "ascending"
           ? inputHint("空格或手动操纵中止 · 暂停冻结进度", "点「刹车」或手动操纵可中止")
           : transfer ? "转乘穿梭机后，TERRA 将返回地球停泊区"
@@ -886,7 +895,9 @@ export class FlightInterface {
     const gravityHint = gravity < 0.35 ? " 宇航服回落辅助已启用。" : "";
     // A legacy save can still have a crew member inside a landed TERRA.
     const helm = helmAction(landed);
-    reading("#walking-hint", station
+    reading("#walking-hint", this.paused
+      ? active ? "点「继续探索」恢复行动。" : "点「继续航行」后可离开飞船。"
+      : station
       ? `沿引导线绕过全息桌，走到前窗驾驶台 3 米内${inputHint("按 E ", "点")}${helm}。${landed ? "TERRA 将返回地球停泊区。" : inputHint("驾驶时按 X 返回舰内步行。", "点「离开驾驶座」返回舰内步行。")}`
       : (active
       ? coarseInput.matches
