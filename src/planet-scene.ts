@@ -2731,7 +2731,7 @@ export class SolarScene {
       this.currentModel.ringsEnabled.value = Number(visible);
   }
   setQuality(quality: RenderQuality) {
-    if (quality === this.quality) return;
+    if (quality === this.graphics.preset) return;
     writeGraphics(graphicsPreset(quality));
   }
   getQuality(): RenderQuality { return this.quality; }

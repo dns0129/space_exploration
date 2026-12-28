@@ -1,4 +1,4 @@
-import type { RenderQuality } from "./earth-detail";
+import { isRenderQuality } from "./graphics-settings";
 import "./style.css";
 import { helpGuide, showHelpGuide } from "./help-guide";
 import { watchSiteVersion } from "./site-version";
@@ -113,7 +113,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         <div class="control-group views"><span class="control-label">观测视角 <small>VIEWPOINT</small></span><div class="segmented"><button class="scene-control selected" data-view="overview" aria-pressed="true" disabled>${icon("globe")} 全景</button><button class="scene-control" data-view="close" aria-pressed="false" disabled>${icon("compass")} 近地</button><button class="scene-control" data-view="night" aria-pressed="false" disabled>${icon("moon")} 夜景</button></div></div>
         <div class="control-group layers"><span class="control-label">画面图层 <small>LAYERS</small></span><div class="layer-switches"><button class="switch scene-control" role="switch" aria-checked="true" data-layer="clouds" disabled><span>云层</span><i></i></button><button class="switch scene-control" role="switch" aria-checked="true" data-layer="atmosphere" disabled><span>大气</span><i></i></button><button class="switch scene-control" role="switch" aria-checked="true" data-layer="stars" disabled><span>星空</span><i></i></button><button class="switch scene-control" role="switch" aria-checked="true" data-layer="rings" hidden disabled><span>环系</span><i></i></button></div></div>
         <div class="control-group rotation"><span class="control-label">星球自转 <small>ROTATION</small></span><div class="rotation-controls"><button class="icon-button scene-control" id="pause" aria-label="暂停自转" aria-pressed="false" disabled>${icon("pause")}</button><label class="speed-label" for="speed">演示速度</label><select class="scene-control" id="speed" aria-label="自转演示速度" disabled><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="5">5×</option><option value="10">10×</option></select></div></div>
-        <div class="control-group quality"><label class="control-label" for="quality">渲染画质 <small>QUALITY</small></label><select class="scene-control" id="quality" disabled><option value="ultra">超清</option><option value="high">高清</option><option value="standard">标准</option></select></div>
+        <div class="control-group quality"><label class="control-label" for="quality">渲染画质 <small>QUALITY</small></label><select class="scene-control" id="quality" disabled><option value="ultra">超清</option><option value="high">高清</option><option value="standard">标准</option><option value="custom" disabled>自定义</option></select></div>
       </section>
     </main>
 
@@ -499,11 +499,7 @@ async function start(id: BodyId = state.body, navigationOnly = false) {
       },
       showError,
     );
-    if (initialScene) {
-      scene.setLoadingView(true);
-      $<HTMLSelectElement>("#quality").value = scene.getQuality();
-      $<HTMLSelectElement>("#flight-quality").value = scene.getQuality();
-    }
+    if (initialScene) scene.setLoadingView(true);
     const shown = navigationOnly ? await scene.prepareNavigation() : await scene.selectBody(id, (percent) => {
       if (version !== requestVersion) return;
       $("#loading-text").textContent =
@@ -515,7 +511,6 @@ async function start(id: BodyId = state.body, navigationOnly = false) {
     for (const [layer, visible] of Object.entries(state.layers))
       scene.setLayer(layer as Layer, visible);
     scene.setSpeed(Number($<HTMLSelectElement>("#speed").value));
-    scene.setQuality($<HTMLSelectElement>("#quality").value as RenderQuality);
     if (!navigationOnly) selectView("overview");
     setControlsReady(true);
     $("#loading-overlay").hidden = true;
@@ -589,10 +584,9 @@ $("#pause").addEventListener("click", () => {
 $("#speed").addEventListener("change", () =>
   scene?.setSpeed(Number($<HTMLSelectElement>("#speed").value)),
 );
-if (window.matchMedia("(pointer: coarse)").matches || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4)
-  $<HTMLSelectElement>("#quality").value = "high";
 $("#quality").addEventListener("change", () => {
-  const quality = $<HTMLSelectElement>("#quality").value as RenderQuality;
+  const quality = $<HTMLSelectElement>("#quality").value;
+  if (!isRenderQuality(quality)) return;
   scene?.setQuality(quality);
   toast(quality === "ultra" ? "已切换超清画质，按设备能力加载高分辨率纹理" : quality === "high" ? "已切换高清画质" : "已切换标准画质，降低渲染负载");
 });

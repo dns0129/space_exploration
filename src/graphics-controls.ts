@@ -127,7 +127,7 @@ export class GraphicsControls {
       else control.value = String(key === 'renderScale' ? this.settings.renderScale * 100 : this.settings[key]);
     }
     this.dialog.querySelector('#graphics-scale-value')!.textContent = `${Math.round(this.settings.renderScale * 100)}%`;
-    for (const control of document.querySelectorAll<HTMLSelectElement>('#quality,#flight-quality')) control.value = this.settings.baseQuality;
+    for (const control of document.querySelectorAll<HTMLSelectElement>('#quality,#flight-quality')) control.value = this.settings.preset;
     this.showCapabilities();
   }
   private showCapabilities() {

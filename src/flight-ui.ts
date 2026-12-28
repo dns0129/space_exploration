@@ -1,4 +1,4 @@
-import type { RenderQuality } from "./earth-detail";
+import { isRenderQuality } from "./graphics-settings";
 import { FlightSaveConflict, FlightStore } from "./flight-store";
 import { positionPauseButton } from "./panel-layout";
 import { fitFlightTarget, type FlightViewBounds } from "./flight-target";
@@ -97,7 +97,7 @@ export class FlightInterface {
       "beforeend",
       `<section id="flight-ui" class="flight-ui" aria-label="飞船驾驶台" hidden>
   <div class="flight-title"><h2>VOYAGER <b>01</b></h2><span id="flight-system" class="flight-system">当前位置 · 太阳系</span><span id="flight-status">手动驾驶 · 引擎待命</span></div>
-  <div class="flight-toolbar"><button data-open-graphics>画质设置</button><button id="starship-helm" hidden>接管星舰（E）</button><button id="flight-camera" aria-pressed="false">切换外部视角 <kbd>C</kbd></button><button id="flight-assist" aria-pressed="true">驾驶辅助：开</button><button id="flight-pause" aria-pressed="false">暂停航行</button><small id="flight-save-note" role="status" hidden></small><button id="flight-save" aria-describedby="flight-save-note">保存航行</button><button id="flight-resume" disabled>恢复存档</button><select id="flight-quality" aria-label="航行画质"><option value="ultra">超清</option><option value="high">高清</option><option value="standard">标准</option></select></div>
+  <div class="flight-toolbar"><button data-open-graphics>画质设置</button><button id="starship-helm" hidden>接管星舰（E）</button><button id="flight-camera" aria-pressed="false">切换外部视角 <kbd>C</kbd></button><button id="flight-assist" aria-pressed="true">驾驶辅助：开</button><button id="flight-pause" aria-pressed="false">暂停航行</button><small id="flight-save-note" role="status" hidden></small><button id="flight-save" aria-describedby="flight-save-note">保存航行</button><button id="flight-resume" disabled>恢复存档</button><select id="flight-quality" aria-label="航行画质"><option value="ultra">超清</option><option value="high">高清</option><option value="standard">标准</option><option value="custom" disabled>自定义</option></select></div>
   <aside class="flight-navigation"><details id="flight-navigation" open><summary id="flight-navigation-summary" aria-label="展开或收起导航目标"><span><small id="flight-target-label">导航目标</small><b id="flight-target">地球</b></span><small id="flight-distance-summary">— km</small></summary><section class="flight-navigation-body"><p><strong id="flight-distance">—</strong><small id="flight-distance-unit"> km</small></p><small id="flight-distance-au"></small><div class="flight-navigation-actions"><button id="flight-align">对准目标</button><button id="flight-jump"><span>跃迁</span> <kbd>J</kbd></button></div></section></details><button id="flight-land">自动着陆（L）</button></aside>
   <aside id="flight-propulsion" class="flight-propulsion" data-mode="space" data-band="cruise" aria-label="引擎航速"><label for="flight-engine-slider" class="flight-propulsion-reading"><strong id="flight-engine-band">巡航档</strong><span><small>目标</small> <output id="flight-target-speed">100</output><small id="flight-target-speed-unit"> km/s</small></span></label><input id="flight-engine-slider" type="range" min="0" max="500" step="0.1" value="100" aria-label="目标航速"><div id="flight-engine-bands" class="flight-engine-bands" aria-label="航速档位">${PROPULSION_BANDS.map(band => `<button type="button" data-engine-band="${band.id}" title="${band.name} · ${band.minKm.toLocaleString("zh-CN")}–${band.maxKm.toLocaleString("zh-CN")} km/s">${({ maneuver: "1–<wbr>100", cruise: "100–<wbr>1千", transfer: "1千–<wbr>1万", planetary: "1–<wbr>5万", interstellar: "5–<wbr>15万" })[band.id]}</button>`).join("")}</div><small id="flight-engine-hint">W 推进 · 空格刹车</small></aside>
   <aside class="warp-engine" id="warp-engine" data-phase="ready" aria-label="跃迁引擎"><span class="eyebrow">HYPERDRIVE / 跃迁引擎</span><strong id="warp-label">引擎就绪</strong><div class="warp-track"><i id="warp-progress"></i></div><small id="warp-hint">选择目的地，按 J 蓄能启航</small><button id="warp-cancel" hidden>中止跃迁</button></aside>
@@ -253,12 +253,10 @@ export class FlightInterface {
       this.scene?.cancelWarp();
       this.notify("跃迁已中止，当前位置可继续手动驾驶");
     };
-    if (window.matchMedia("(pointer: coarse)").matches || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4)
-      $<HTMLSelectElement>("#flight-quality").value = "high";
-    $("#flight-quality").onchange = () =>
-      this.scene?.setQuality(
-        $<HTMLSelectElement>("#flight-quality").value as RenderQuality,
-      );
+    $("#flight-quality").onchange = () => {
+      const choice = $<HTMLSelectElement>("#flight-quality").value;
+      if (isRenderQuality(choice)) this.scene?.setQuality(choice);
+    };
     document.addEventListener("keydown", (event) => {
       if (
         !this.active ||
@@ -336,7 +334,6 @@ export class FlightInterface {
     this.landingPhase = placement ? "landed" : "manual";
     this.lastAutoElapsed = 0;
     this.pause(false);
-    scene.setQuality($<HTMLSelectElement>("#flight-quality").value as RenderQuality);
     this.saved = null;
     this.setSaveStatus("loading");
     this.setCheckpointAction();

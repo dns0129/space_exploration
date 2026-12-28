@@ -28,9 +28,12 @@ export function graphicsPreset(quality: RenderQuality): GraphicsSettings {
     shadows: level, reflections: quality === 'standard' ? 'off' : level, atmosphere: level, clouds: level,
     bloom: quality !== 'standard' };
 }
+export function isRenderQuality(value: unknown): value is RenderQuality {
+  return value === 'standard' || value === 'high' || value === 'ultra';
+}
 export function normalizeGraphics(value: unknown): GraphicsSettings {
   const input = value && typeof value === 'object' ? value as Partial<GraphicsSettings> : {};
-  const base = ['standard','high','ultra'].includes(input.baseQuality ?? '') ? input.baseQuality! : 'high';
+  const base = isRenderQuality(input.baseQuality) ? input.baseQuality : 'high';
   const result = graphicsPreset(base);
   const choices = { preset: ['standard','high','ultra','custom'], antialias: [0,2,4,8], maxFps: [0,30,60,90,120,144,240],
     textures: ['low','medium','high','ultra'], anisotropy: [1,4,8,16],
