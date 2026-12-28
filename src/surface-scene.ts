@@ -5,7 +5,7 @@ import type { WalkingDynamics } from "./walking-dynamics";
 import { atmosphereCloudProfile, atmosphereEntry, atmosphereScattering, atmosphereStrength, cloudShell, groundAir } from "./atmosphere";
 import { entryClouds, groundEntryClouds, projectedCloudMap } from "./entry-clouds";
 import { weatherShader, weatherVolume } from "./weather-volume";
-import { unitTerrainSampler } from "../shared/surface.mjs";
+import { LANDING_CLEARANCE_KM, unitTerrainSampler } from "../shared/surface.mjs";
 import { METRES_PER_KILOMETRE } from "../shared/spatial-frame.mjs";
 import { echoSurfaceColor, echoTerrainTexture } from "./echo-surface";
 import { sampleStellarLighting, stellarShader, stellarUniforms, type StellarSample } from "./stellar-light";
@@ -14,6 +14,7 @@ import { createGroundGrain, groundAerialLight, groundFallbackShade, groundGrainC
 import type { LightingQuality } from "./lighting-quality";
 import { GroundTracks } from "./ground-tracks";
 import { GroundScatter } from "./ground-scatter";
+import { LandingSpray } from "./landing-spray";
 import { GroundShadow } from "./ground-shadow";
 import { VisibleGround } from "./visible-ground";
 import { buildTerrainJoin } from "./terrain-join";
@@ -112,10 +113,13 @@ export class SurfaceScene {
   private readonly tracks = new GroundTracks();
   private scatter?: GroundScatter;
   private scatterLevel = 0;
+  private spray?: LandingSpray;
+  private readonly washPoint = new THREE.Vector3();
   private readonly terrainUniforms = {
     ...this.tracks.uniforms,
     groundCloudSteps: { value: 8 },
     groundAtmosphereSteps: { value: 12 },
+    fieldWash: { value: new THREE.Vector4(0, 0, 0, 0) },
     fieldOffset: { value: new THREE.Vector2() },
     fieldRegionOffset: { value: new THREE.Vector2() },
     fieldEast: { value: new THREE.Vector3() },
@@ -246,6 +250,7 @@ export class SurfaceScene {
   configureLighting(quality: LightingQuality) {
     this.scatterLevel = quality.level;
     if (!quality.level) this.scatter?.hide();
+    if (!quality.level && this.spray) this.spray.mesh.visible = false;
     if (!quality.shadowsEnabled) { this.light.shadow.map?.dispose(); this.light.shadow.map = null; }
     if (this.light.shadow.mapSize.x !== quality.shadowSize) {
       this.light.shadow.map?.dispose(); this.light.shadow.map = null;
@@ -374,6 +379,8 @@ export class SurfaceScene {
 
   releaseLocalDraw() {
     this.clipGround = false;
+    this.terrainUniforms.fieldWash.value.w = 0;
+    if (this.spray) this.spray.mesh.visible = false;
     this.visibleGround.dispose();
     this.invalidateLanderShadow();
   }
@@ -382,6 +389,8 @@ export class SurfaceScene {
    * globe and its materials available for returning to the same landing site. */
   releaseIdleSurface() {
     this.releaseLocalDraw();
+    this.spray?.dispose();
+    this.spray = undefined;
     this.disposeCollisionGround();
     const shadow = this.light.shadow;
     shadow.dispose();
@@ -445,6 +454,8 @@ export class SurfaceScene {
     samples = sampleStellarLighting(ship.activeBodies, ship.position, ship.config.unitsKm), parked = false,
     orbitalWeight = 0, groundMapBlend = 1) {
     this.updateSky(ship, camera, sunlight, env, true, walker, samples);
+    this.terrainUniforms.fieldWash.value.w = 0;
+    if (this.spray) this.spray.mesh.visible = false;
     const tidal = ship.systemId === "black-hole";
     // The sky still has to attenuate the part of the orbital globe showing
     // through the translucent terrain. Skip the near mesh at full altitude.
@@ -520,6 +531,9 @@ export class SurfaceScene {
       (tidal ? 16 : 18) * cloudScale, 36 * cloudScale);
     this.terrainUniforms.groundCloudMapBlend.value = env.body.id === "venus" ? cover * groundMapBlend : cover;
     const focus = (walker?.active ? walker.localPositionM : shipLocal).clone().sub(this.group.position);
+    if (tidal && !walking && env.groundAltitudeKm < 0.036
+      && (ship.landingPhase === "descending" || ship.landingPhase === "ascending"))
+      this.updateWash(ship, env, focus, sun);
     this.light.target.position.copy(focus);
     this.light.position.copy(focus).addScaledVector(sun, 150);
     this.light.color.copy(samples[0]?.color ?? this.terrainUniforms.groundLightTint.value);
@@ -558,6 +572,28 @@ export class SurfaceScene {
       }
     }
   }
+  /** Both the terrain and the airborne layer follow the same point directly
+   * under the hull, in the moving terrain frame. No wall clock or history. */
+  private updateWash(ship: ShipDynamics, env: ShipDynamics["environment"], focus: THREE.Vector3, sun: THREE.Vector3) {
+    const kind = groundMaterialKind(env.body.id);
+    const height = env.groundAltitudeKm * METRES_PER_KILOMETRE;
+    if (!kind || height <= 0) return;
+    const rate = Math.abs(ship.velocity.dot(env.outward)) * ship.scale.metresPerUnit;
+    const power = THREE.MathUtils.smoothstep(height, 0, ship.landingPhase === "ascending" ? 3 : 2)
+      * (1 - THREE.MathUtils.smoothstep(height, 6, 36)) * (0.78 + 0.22 * THREE.MathUtils.smoothstep(rate, 0, 15));
+    if (power < 0.001) return;
+    const point = this.washPoint.copy(focus).addScaledVector(env.outward, -height - LANDING_CLEARANCE_KM * METRES_PER_KILOMETRE);
+    const fields = this.terrainUniforms;
+    fields.fieldWash.value.set(point.dot(fields.fieldEast.value), point.dot(fields.fieldNorth.value), height, power);
+    if (!this.scatterLevel) return;
+    if (!this.spray) {
+      this.spray = new LandingSpray(this.cloudUniforms.atmosphericField.value);
+      this.group.add(this.spray.mesh);
+    }
+    this.spray.mesh.position.copy(point);
+    this.spray.update(kind, this.scatterLevel, ship.elapsed, power, height, env.outward, sun, fields.fieldDay.value);
+  }
+
   private rebuildHorizon(ship: ShipDynamics, env: ShipDynamics["environment"], outward: THREE.Vector3) {
     const fields = this.terrainUniforms;
     if (!fields.fieldGrain.value) fields.fieldGrain.value = createGroundGrain();

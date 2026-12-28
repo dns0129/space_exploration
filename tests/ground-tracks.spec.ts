@@ -23,6 +23,7 @@ test("浅海水波、冰雪和红砂足迹的范围裁剪不改变颜色、法�
       const anchor = origin.clone();
       const uniforms = {
         ...tracks.uniforms, fieldGrain: { value: grain }, fieldClose: { value: 1 }, fieldTime: { value: 0 },
+        fieldWash: { value: new THREE.Vector4(0, 0, 0, 0) },
         fieldEast: { value: east }, fieldNorth: { value: north }, fieldOffset: { value: new THREE.Vector2() },
         fieldRegionOffset: { value: new THREE.Vector2() }, center: { value: new THREE.Vector2() }, slopePass: { value: false },
       };

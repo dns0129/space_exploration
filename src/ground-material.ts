@@ -110,6 +110,7 @@ export const groundGrainUniforms = /* glsl */ `
   #endif
   #if GROUND_KIND > 0
     uniform vec2 fieldRegionOffset;
+    uniform vec4 fieldWash;
     uniform int trailCount;
     uniform vec4 trailBounds;
     uniform vec4 trailFeet[${MAX_FOOTFALLS}];
@@ -191,6 +192,67 @@ export const groundGrainColour = /* glsl */ `
       diffuseColor.rgb = mix(diffuseColor.rgb, bed * max(0.35, 1.0 + mottling), fieldWeight);
     #endif
     #if GROUND_KIND > 0
+      // Jet wash is centred on the ship in local metres, independent of the
+      // wrapped grain coordinates and of the boot contact history.
+      if (fieldWash.w > 0.0) {
+        vec2 offsetM = fieldPoint - fieldWash.xy;
+        // Take derivatives before neighbouring fragments diverge at the rim.
+        vec2 pixelX = dFdx(fieldPoint), pixelY = dFdy(fieldPoint);
+        float radiusSq = dot(offsetM,offsetM);
+        if (radiusSq < 484.0 && groundDistance < 340.0) {
+          float r = sqrt(radiusSq);
+          float spread = smoothstep(0.0,30.0,fieldWash.z);
+          float pressure = fieldWash.w * (1.0 - smoothstep(166.0,340.0,groundDistance));
+          #if GROUND_KIND == 1
+            // Two offset fronts travel across the existing wind-driven swells.
+            pressure *= 1.0 - smoothstep(9.0+spread*3.0,22.0,r+3.5*(1.0-swell.b));
+            vec2 lobe = vec2(0.92,0.39) * (3.4+spread*1.35);
+            vec2 a = offsetM-lobe, b = offsetM+lobe;
+            vec2 lengths = vec2(length(a),length(b));
+            vec2 bendA = vec2(-0.09,0.24), bendB = vec2(-0.20,-0.14);
+            vec2 axisA = a/max(0.7,lengths.x)+bendA, axisB = b/max(0.7,lengths.y)+bendB;
+            vec2 freq = vec2(1.68,2.38);
+            vec2 phase = freq*(lengths+vec2(dot(offsetM,bendA),dot(offsetM,bendB)))
+              + mat2(4.7,-3.2,1.4,2.6)*(vec2(swell.b,waves.b)-0.5) - fieldTime*vec2(5.4,6.8);
+            // Fade unresolved fronts independently at glancing angles.
+            vec2 widthWash = freq*vec2(length(vec2(dot(axisA,pixelX),dot(axisA,pixelY))),
+              length(vec2(dot(axisB,pixelX),dot(axisB,pixelY))));
+            vec2 resolved = vec2(1.0)-smoothstep(vec2(1.1),vec2(3.1),widthWash);
+            vec2 pulse = sin(phase)*resolved;
+            fieldSlope += pressure * (axisA*pulse.x*0.060 + axisB*pulse.y*0.044);
+            vec2 breakers = cos(phase)*resolved;
+            float foam = pressure * smoothstep(0.88,1.80,breakers.x+breakers.y)
+              * smoothstep(0.31,0.70,swell.b*0.63+waves.b*0.37);
+            crest = max(crest,foam*0.74);
+            fieldGloss = max(0.0,fieldGloss - pressure*0.042 - foam*0.17);
+            diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.61,0.83,0.88),foam*0.53);
+          #else
+            // Stretch the grain into short radial streaks. Suppress the
+            // loose powder over exposed ice fractures and shale.
+            vec2 radial = offsetM / max(r,1.0);
+            pressure *= smoothstep(0.4,3.0,r)
+              * (1.0 - smoothstep(8.0+spread*3.0,22.0,r+4.0*(1.0-rock.b)));
+            float stream = dot(radial,vec2(0.54,-0.84)) + 0.48*radial.x*radial.y;
+            vec2 flowUv = vec2(0.05*r-fieldTime*(GROUND_KIND == 2 ? 0.23 : 0.16),stream*1.57)
+              + 0.12*vec2(rock.b,grit.b);
+            float footprint = max(length(pixelX),length(pixelY));
+            float lod = log2(max(1.0,footprint*max(14.0,340.0/max(r,2.0))));
+            float moving = textureLod(fieldGrain,flowUv,lod).b;
+            float powder = pressure * smoothstep(0.33,0.75,moving+0.22*(grit.b-0.5));
+            #if GROUND_KIND == 2
+              powder *= 1.0 - 0.74*fissure;
+              diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.70,0.84,0.93),powder*0.21);
+              fieldGloss *= 1.0 - powder*0.16;
+            #else
+              // Loose grains catch more grazing light than the exposed bed.
+              // Keep metre-scale motion when the fine grain reaches its mip tail.
+              float gust = sin(r * 1.3 + 6.4 * stream + 3.1 * moving - fieldTime * 7.2);
+              float sand = powder * (0.33 + 0.12 * gust) * (1.0 - 0.72 * shale);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.81,0.47,0.22), sand);
+            #endif
+          #endif
+        }
+      }
       // Short contact history evaluated only at walking distances. The
       // shader touches neither the height field nor the Rapier triangles.
       if (trailCount > 0 && groundDistance < 25.0
