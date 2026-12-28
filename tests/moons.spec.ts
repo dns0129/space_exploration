@@ -77,13 +77,23 @@ test("近地太空档推进和减速脉冲可见，暂停时键盘不会启动�
   await page.locator("#flight-resume").click();
   // At 50 km the current engine uses the ordinary space preset, even in air.
   await expect(page.locator("#flight-engine")).toHaveText("巡航档");
-  await expect(page.locator("#flight-jump")).toBeEnabled();
+  const jump = page.locator("#flight-jump");
+  const hint = page.locator("#warp-hint");
+  const mobile = info.project.name === "mobile";
+  await expect(jump).toBeEnabled();
   await page.locator("#flight-pause").click();
+  await expect(jump).toBeEnabled();
+  await expect(jump).toHaveAccessibleName("继续并跃迁");
+  await expect(jump).toHaveAttribute("title", "继续航行并启动跃迁");
+  await expect(hint).toHaveText(mobile ? "点「继续并跃迁」即可启航" : /继续航行再按 J/);
   await page.keyboard.press("j");
   await expect(page.locator("#warp-engine")).toHaveAttribute("data-phase", "ready");
   await expect(page.locator("#flight-pause")).toHaveAttribute("aria-pressed", "true");
   await page.locator("#flight-pause").click();
-  await expect(page.locator("#flight-jump")).toBeEnabled();
+  await expect(jump).toBeEnabled();
+  await expect(jump).toHaveAccessibleName(mobile ? "跃迁" : "跃迁 J");
+  await expect(jump).toHaveAttribute("title", mobile ? "启动跃迁" : "启动跃迁（J）");
+  await expect(hint).toContainText(mobile ? "点「跃迁」" : "按 J 蓄能启航");
   await page.keyboard.down("w");
   await expect.poll(async () => Number((await page.locator("#flight-speed").innerText()).replaceAll(",", ""))).toBeGreaterThan(100);
   await page.keyboard.up("w");

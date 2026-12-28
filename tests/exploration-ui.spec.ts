@@ -67,6 +67,8 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await expect(page.locator("#toast")).toContainText(mobile ? "点「离开飞船」" : "E 离舱");
   await expect(page.locator("#flight-distance-summary")).toHaveText("已着陆");
+  await expect(page.locator("#flight-land")).toHaveText(mobile ? "起飞" : "起飞（L）");
+  await expect(page.locator("#flight-exit")).toHaveAccessibleName(mobile ? "离开飞船" : "离开飞船 E");
   await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
   await expectNoticeClear(page);
   await expectReachable(page, "#flight-exit", "#flight-land", "#focus-hud");

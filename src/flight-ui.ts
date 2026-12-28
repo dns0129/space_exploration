@@ -96,7 +96,7 @@ export class FlightInterface {
       `<section id="flight-ui" class="flight-ui" aria-label="飞船驾驶台" hidden>
   <div class="flight-title"><h2>VOYAGER <b>01</b></h2><span id="flight-system" class="flight-system">当前位置 · 太阳系</span><span id="flight-status">手动驾驶 · 引擎待命</span></div>
   <div class="flight-toolbar"><button data-open-graphics>画质设置</button><button id="starship-helm" hidden>接管星舰（E）</button><button id="flight-camera" aria-pressed="false">切换外部视角 <kbd>C</kbd></button><button id="flight-assist" aria-pressed="true">驾驶辅助：开</button><button id="flight-pause" aria-pressed="false">暂停航行</button><small id="flight-save-note" role="status" hidden></small><button id="flight-save" aria-describedby="flight-save-note">保存航行</button><button id="flight-resume" disabled>恢复存档</button><select id="flight-quality" aria-label="航行画质"><option value="ultra">超清</option><option value="high">高清</option><option value="standard">标准</option></select></div>
-  <aside class="flight-navigation"><details id="flight-navigation" open><summary id="flight-navigation-summary" aria-label="展开或收起导航目标"><span><small id="flight-target-label">导航目标</small><b id="flight-target">地球</b></span><small id="flight-distance-summary">— km</small></summary><section class="flight-navigation-body"><p><strong id="flight-distance">—</strong><small id="flight-distance-unit"> km</small></p><small id="flight-distance-au"></small><div class="flight-navigation-actions"><button id="flight-align">对准目标</button><button id="flight-jump">跃迁 <kbd>J</kbd></button></div></section></details><button id="flight-land">自动着陆（L）</button></aside>
+  <aside class="flight-navigation"><details id="flight-navigation" open><summary id="flight-navigation-summary" aria-label="展开或收起导航目标"><span><small id="flight-target-label">导航目标</small><b id="flight-target">地球</b></span><small id="flight-distance-summary">— km</small></summary><section class="flight-navigation-body"><p><strong id="flight-distance">—</strong><small id="flight-distance-unit"> km</small></p><small id="flight-distance-au"></small><div class="flight-navigation-actions"><button id="flight-align">对准目标</button><button id="flight-jump"><span>跃迁</span> <kbd>J</kbd></button></div></section></details><button id="flight-land">自动着陆（L）</button></aside>
   <aside id="flight-propulsion" class="flight-propulsion" data-mode="space" data-band="cruise" aria-label="引擎航速"><label for="flight-engine-slider" class="flight-propulsion-reading"><strong id="flight-engine-band">巡航档</strong><span><small>目标</small> <output id="flight-target-speed">100</output><small id="flight-target-speed-unit"> km/s</small></span></label><input id="flight-engine-slider" type="range" min="0" max="500" step="0.1" value="100" aria-label="目标航速"><div id="flight-engine-bands" class="flight-engine-bands" aria-label="航速档位">${PROPULSION_BANDS.map(band => `<button type="button" data-engine-band="${band.id}" title="${band.name} · ${band.minKm.toLocaleString("zh-CN")}–${band.maxKm.toLocaleString("zh-CN")} km/s">${({ maneuver: "1–<wbr>100", cruise: "100–<wbr>1千", transfer: "1千–<wbr>1万", planetary: "1–<wbr>5万", interstellar: "5–<wbr>15万" })[band.id]}</button>`).join("")}</div><small id="flight-engine-hint">W 推进 · 空格刹车</small></aside>
   <aside class="warp-engine" id="warp-engine" data-phase="ready" aria-label="跃迁引擎"><span class="eyebrow">HYPERDRIVE / 跃迁引擎</span><strong id="warp-label">引擎就绪</strong><div class="warp-track"><i id="warp-progress"></i></div><small id="warp-hint">选择目的地，按 J 蓄能启航</small><button id="warp-cancel" hidden>中止跃迁</button></aside>
   <aside id="flight-surface" class="flight-surface" data-phase="manual" aria-label="着陆系统"><span class="eyebrow">SURFACE / 着陆系统</span><strong id="flight-surface-state">手动航行</strong><b id="flight-surface-altitude">— m</b><small id="flight-atmosphere">真空环境</small><small id="flight-landing-hint">L 自动着陆</small></aside>
@@ -733,10 +733,11 @@ export class FlightInterface {
     const transfer = this.scene?.pilotingStarship && stats.landingPhase === "manual" && !stats.landingBlockReason && !activeWarp;
     const docking = stats.target === "earth-station" && !aboard;
     if (!this.walking) {
-      const label = { landed: "起飞（L）", descending: "中止着陆（L）", ascending: "中止起飞（L）",
-        manual: transfer ? "转乘穿梭机着陆" : docking ? "停泊并进入星舰（L）" : "自动着陆（L）" }[stats.landingPhase];
+      const label = { landed: inputHint("起飞（L）", "起飞"), descending: inputHint("中止着陆（L）", "中止着陆"),
+        ascending: inputHint("中止起飞（L）", "中止起飞"),
+        manual: transfer ? "转乘穿梭机着陆" : docking ? "停泊并进入星舰（L）" : inputHint("自动着陆（L）", "自动着陆") }[stats.landingPhase];
       reading("#flight-land", label);
-      pilotAction("#flight-land", stats.landingPhase !== "manual" ? label : transfer ? "按 L 转乘 VOYAGER 穿梭机着陆"
+      pilotAction("#flight-land", stats.landingPhase !== "manual" ? label : transfer ? inputHint("按 L 转乘 VOYAGER 穿梭机着陆", "转乘 VOYAGER 穿梭机着陆")
         : docking ? "对接并进入星舰" : "连续下降并降落到地表",
         activeWarp ? "请等待跃迁结束" : stats.landingPhase === "manual" ? stats.landingBlockReason : null);
     }
@@ -747,7 +748,7 @@ export class FlightInterface {
     if (docking && stats.landingPhase === "manual") {
       reading("#flight-surface-state", "星舰停泊系统");
       reading("#flight-surface-altitude", `距星舰 ${number(stats.distanceKm)} km`);
-      reading("#flight-landing-hint", stats.landingBlockReason ?? "L 停泊并离舱 · 驾驶室 / 观测舱开放");
+      reading("#flight-landing-hint", stats.landingBlockReason ?? inputHint("L 停泊并离舱 · 驾驶室 / 观测舱开放", "点「停泊并进入星舰」探索舰内"));
     } else {
       reading("#flight-surface-state", { manual: "手动航行", descending: "自动下降 · 起落架展开", landed: "已着陆 · 引擎待命", ascending: "起飞辅助 · 正在爬升" }[stats.landingPhase]);
       reading("#flight-surface-altitude", solid ? `离地 ${clearanceM} m` : "无固体地表");
@@ -772,15 +773,25 @@ export class FlightInterface {
     publishMetric($("#warp-engine"), "phase", stats.warpPhase);
     reading("#warp-label", stats.warpPhase === "ready" && stats.warpBlockReason ? "跃迁受限" : labels[stats.warpPhase]);
     $("#warp-progress").style.width = `${stats.warpProgress * 100}%`;
-    reading("#warp-hint", stats.warpPhase === "ready"
-      ? stats.warpBlockReason ?? inputHint("选择目的地，按 J 蓄能启航", "选择目的地，点「跃迁」蓄能启航")
-      : stats.warpPhase === "cooldown" ? "可自由驾驶，冷却后可再次跃迁" : `${Math.round(stats.warpProgress * 100)}% · ${getBody(stats.target).name}`);
     const cancel = $("#warp-cancel");
     if (cancel.hidden === activeWarp) cancel.hidden = !activeWarp;
     const pilotRequired = this.walking
       ? this.scene?.inStation ? `请先${helmAction(stats.landingPhase === "landed")}` : "人物正在舱外探索，请先返回飞船"
       : undefined;
-    pilotAction("#flight-jump", "启动跃迁（J）", pilotRequired ?? stats.warpBlockReason);
+    const jumpBlocked = pilotRequired ?? stats.warpBlockReason;
+    // Clicking Jump resumes flight. The J shortcut stays inactive while paused.
+    const resumeJump = this.paused && !jumpBlocked && stats.warpPhase === "ready";
+    const readyHint = resumeJump
+      ? inputHint("点「继续并跃迁」，或先继续航行再按 J", "点「继续并跃迁」即可启航")
+      : inputHint("选择目的地，按 J 蓄能启航", "选择目的地，点「跃迁」蓄能启航");
+    reading("#warp-hint", stats.warpPhase === "ready"
+      ? jumpBlocked ?? readyHint
+      : stats.warpPhase === "cooldown" ? "可自由驾驶，冷却后可再次跃迁" : `${Math.round(stats.warpProgress * 100)}% · ${getBody(stats.target).name}`);
+    reading("#flight-jump span", resumeJump ? "继续并跃迁" : "跃迁");
+    const shortcut = $("#flight-jump kbd");
+    const hideShortcut = this.paused || coarseInput.matches || !!jumpBlocked;
+    if (shortcut.hidden !== hideShortcut) shortcut.hidden = hideShortcut;
+    pilotAction("#flight-jump", resumeJump ? "继续航行并启动跃迁" : inputHint("启动跃迁（J）", "启动跃迁"), jumpBlocked);
     pilotAction("#flight-align", "将船头对准导航目标", pilotRequired ?? (
       activeWarp ? "请等待跃迁结束" : stats.landingPhase === "landed" ? "请先起飞，再对准目标"
         : stats.landingPhase !== "manual" ? "自动起降期间无法对准目标" : undefined

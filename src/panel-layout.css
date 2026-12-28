@@ -304,6 +304,9 @@
 .observatory .flight-ui #flight-exit { background: #145143; border-color: #8cdbbc82; color: #d6fff1; }
 .observatory .flight-ui #flight-exit:hover:not(:disabled) { background: #1a6854; }
 .observatory .flight-ui #flight-exit kbd { color: #ccffed; }
+@media (pointer: coarse) {
+  .observatory .flight-ui #flight-exit kbd { display: none; }
+}
 .flight-toolbar .ui-panel-inner { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px; }
 .flight-toolbar button, .flight-toolbar select { min-width: 0; width: 100%; }
 .flight-toolbar #starship-helm { order: -2; grid-column: 1 / -1; }
