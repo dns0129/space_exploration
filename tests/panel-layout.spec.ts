@@ -92,6 +92,33 @@ test("所有游戏窗口可收起，动画、窄屏和舰内布局互不遮挡",
   await page.locator("#mode-flight").click();
   await expect(page.locator("#loading-overlay")).toBeHidden();
   await page.locator("#flight-pause").click();
+  if (mobile) {
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 320, height: 480 });
+    const view = await page.locator(".ui-workspace-flight").evaluate(root => {
+      const rect = (s: string) => root.querySelector(s)!.getBoundingClientRect();
+      const buttons = root.querySelectorAll(".flight-touch button, #flight-pause, #flight-assist, #flight-land");
+      const blocked = [...buttons].filter(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return width < 34 || height < 34 || !button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      return {
+        top: Math.max(rect(".ui-dock-left").bottom, rect(".ui-dock-right").bottom),
+        bottom: rect(".ui-dock-bottom").top,
+        blocked: blocked.map(button => button.getAttribute("aria-label") || button.id),
+      };
+    });
+    // The nose and landing gear span y=207–293 during takeoff at this size.
+    expect(view.top).toBeLessThan(207);
+    expect(view.bottom).toBeGreaterThan(293);
+    expect(view.blocked).toEqual([]);
+    const toggle = page.locator(".flight-touch > .ui-panel-toggle");
+    await toggle.tap();
+    await expect(toggle).toHaveAccessibleName("展开触屏操控");
+    await toggle.tap();
+    await expect(toggle).toHaveAccessibleName("收起触屏操控");
+    await page.setViewportSize(viewport);
+  }
   await exercisePanels(page, ".ui-workspace-flight");
   if (mobile) {
     const thrust = page.locator('[data-flight-input="KeyW"]');
