@@ -5,6 +5,11 @@ export function publishMetric(canvas: HTMLElement, key: string, value: string) {
   if (canvas.dataset[key] !== value) canvas.dataset[key] = value;
 }
 
+/** setAttribute emits a mutation even when the current value is identical. */
+export function publishAttribute(element: Element, name: string, value: string) {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+}
+
 /** Asynchronous GPU timings; RAF intervals alone cannot identify a GPU bottleneck. */
 export class RenderMetrics {
   private readonly gl: WebGL2RenderingContext;

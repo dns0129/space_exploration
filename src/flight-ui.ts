@@ -2,7 +2,7 @@ import type { RenderQuality } from "./earth-detail";
 import { FlightStore } from "./flight-store";
 import { fitFlightTarget, type FlightViewBounds } from "./flight-target";
 import { BOARD_DISTANCE_M } from "./walking-dynamics";
-import { publishMetric } from "./render-metrics";
+import { publishAttribute, publishMetric } from "./render-metrics";
 import { getBody, STAR_SYSTEMS } from "./solar-system";
 import type { BodyId } from "./solar-system";
 import type { SolarScene, FlightStats, FlightTrackingStats, SurfacePlacement } from "./planet-scene";
@@ -14,6 +14,8 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) =>
   document.querySelector<T>(s)!;
 const integerReading = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
 const decimalReading = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
+const gravityReading = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 });
+const microgravityReading = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 3 });
 const shuttleTransfer = "已转乘穿梭机 · TERRA 返回地球停泊区";
 const helmAction = (landed: boolean) => landed ? "转乘穿梭机" : "接管星舰";
 const terrainName: Partial<Record<BodyId, string>> = {
@@ -721,20 +723,21 @@ export class FlightInterface {
         activeWarp ? "请等待跃迁结束" : stats.landingPhase === "manual" ? stats.landingBlockReason : null);
     }
     publishMetric($("#flight-surface"), "phase", stats.landingPhase);
-    reading("#flight-surface-state", { manual: "手动航行", descending: "自动下降 · 起落架展开", landed: "已着陆 · 引擎待命", ascending: "起飞辅助 · 正在爬升" }[stats.landingPhase]);
-    reading("#flight-surface-altitude", solid ? `离地 ${clearanceM} m` : "无固体地表");
     reading("#flight-atmosphere", stats.environment.atmospheric
       ? `大气密度 ${stats.environment.density.toFixed(3)} · ${stats.environment.density > 0.02 ? "气动阻力生效" : "稀薄大气"}`
       : "真空环境 · 无大气阻力");
-    reading("#flight-landing-hint", stats.landingPhase === "landed" ? `${parkedHint()} · 可保存地表位置`
-      : stats.landingPhase === "descending" || stats.landingPhase === "ascending"
-        ? inputHint("空格或手动操纵中止 · 暂停冻结进度", "点「刹车」或手动操纵可中止")
-        : transfer ? "转乘穿梭机后，TERRA 将返回地球停泊区"
-          : stats.landingBlockReason ?? inputHint("L 自动着陆 · 辅助下降与制动", "点「自动着陆」辅助下降与制动"));
     if (docking && stats.landingPhase === "manual") {
       reading("#flight-surface-state", "星舰停泊系统");
       reading("#flight-surface-altitude", `距星舰 ${number(stats.distanceKm)} km`);
       reading("#flight-landing-hint", stats.landingBlockReason ?? "L 停泊并离舱 · 驾驶室 / 观测舱开放");
+    } else {
+      reading("#flight-surface-state", { manual: "手动航行", descending: "自动下降 · 起落架展开", landed: "已着陆 · 引擎待命", ascending: "起飞辅助 · 正在爬升" }[stats.landingPhase]);
+      reading("#flight-surface-altitude", solid ? `离地 ${clearanceM} m` : "无固体地表");
+      reading("#flight-landing-hint", stats.landingPhase === "landed" ? `${parkedHint()} · 可保存地表位置`
+        : stats.landingPhase === "descending" || stats.landingPhase === "ascending"
+          ? inputHint("空格或手动操纵中止 · 暂停冻结进度", "点「刹车」或手动操纵可中止")
+          : transfer ? "转乘穿梭机后，TERRA 将返回地球停泊区"
+            : stats.landingBlockReason ?? inputHint("L 自动着陆 · 辅助下降与制动", "点「自动着陆」辅助下降与制动"));
     }
     const band = propulsionBand(stats.cruiseSpeedKm);
     if (!this.walking) reading("#flight-engine", activeWarp ? "跃迁引擎" : stats.environment.lowFlight ? "低空引擎" : band.name);
@@ -754,7 +757,8 @@ export class FlightInterface {
     reading("#warp-hint", stats.warpPhase === "ready"
       ? stats.warpBlockReason ?? inputHint("选择目的地，按 J 蓄能启航", "选择目的地，点「跃迁」蓄能启航")
       : stats.warpPhase === "cooldown" ? "可自由驾驶，冷却后可再次跃迁" : `${Math.round(stats.warpProgress * 100)}% · ${getBody(stats.target).name}`);
-    $("#warp-cancel").hidden = !activeWarp;
+    const cancel = $("#warp-cancel");
+    if (cancel.hidden === activeWarp) cancel.hidden = !activeWarp;
     const pilotRequired = this.walking
       ? this.scene?.inStation ? `请先${helmAction(stats.landingPhase === "landed")}` : "人物正在舱外探索，请先返回飞船"
       : undefined;
@@ -828,12 +832,12 @@ export class FlightInterface {
     const estimatedGravity = !station && surfaceProfile(walking?.bodyId ?? stats.nearest).gravityEstimated;
     const relativeGravity = gravity / 9.80665;
     const relativeGravityLabel = relativeGravity > 0 && relativeGravity < 0.01
-      ? relativeGravity.toLocaleString("zh-CN", { maximumSignificantDigits: 3 }) : relativeGravity.toFixed(2);
+      ? microgravityReading.format(relativeGravity) : relativeGravity.toFixed(2);
     reading("#walking-planet", station ? `TERRA · ${station.zone}` : `${getBody(walking?.bodyId ?? stats.nearest).name} · ${active ? "舱外探索" : "已着陆"}`);
     const panelLabel = station ? "星舰探索仪表" : "地表探索仪表";
     if (panel.getAttribute("aria-label") !== panelLabel) panel.setAttribute("aria-label", panelLabel);
     reading("#walking-panel .eyebrow", station ? "STATION / 星舰探索" : "EXPLORER / 地表探索");
-    reading("#walking-gravity", `${gravity.toLocaleString("zh-CN", { maximumFractionDigits: 3 })} m/s²`);
+    reading("#walking-gravity", `${gravityReading.format(gravity)} m/s²`);
     reading("#walking-gravity-relative", station ? "站内人工重力" : `${relativeGravityLabel} 地球 g${estimatedGravity ? " · 估算" : ""}`);
     reading("#walking-speed", `${(walking?.speedMps ?? 0).toFixed(1)} m/s`);
     reading(".walking-telemetry > div:last-child span", station ? "距离驾驶台" : "距离飞船");
@@ -864,8 +868,8 @@ export class FlightInterface {
       reading("#station-zone", station.zone);
       const visit = this.scene?.flightState()?.stationVisit;
       const dot = document.querySelector("#station-map-position")!;
-      dot.setAttribute("cx", String(visit?.positionM[0] ?? 0));
-      dot.setAttribute("cy", String(visit?.positionM[2] ?? 24));
+      publishAttribute(dot, "cx", String(visit?.positionM[0] ?? 0));
+      publishAttribute(dot, "cy", String(visit?.positionM[2] ?? 24));
     }
     if (!active) return;
     reading("#flight-system", station ? `TERRA 星舰 · ${station.zone}` : `当前位置 · ${getBody(walking?.bodyId ?? stats.nearest).name}地表`);
