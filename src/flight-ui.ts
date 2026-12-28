@@ -68,7 +68,7 @@ export class FlightInterface {
   private propulsionLowFlight = false;
   private propulsionDisplay = "";
   private generation = 0;
-  private saving = false;
+  private checkpointAction?: "save" | "restore";
   private autoSaveAllowed = false;
   private lastAutoElapsed = 0;
   private timer?: ReturnType<typeof setInterval>;
@@ -127,8 +127,14 @@ export class FlightInterface {
     $("#flight-resume").onclick = async () => {
       const generation = this.generation, scene = this.scene, saved = this.saved;
       if (!saved || !scene || !this.canRestore) return;
+      this.setCheckpointAction("restore");
       try { await scene.prepareFlightRestore(saved); }
-      catch { this.notify("徒步系统加载失败，请重试恢复存档"); return; }
+      catch {
+        if (generation === this.generation) this.notify("徒步系统加载失败，请重试恢复存档");
+        return;
+      } finally {
+        if (generation === this.generation) this.setCheckpointAction();
+      }
       if (generation !== this.generation || scene !== this.scene || saved !== this.saved || !this.canRestore) return;
       if (scene.restoreFlight(saved)) {
         this.shotPreview = false;
@@ -141,7 +147,7 @@ export class FlightInterface {
         this.sync(true);
         this.notify(saved.landedBody && saved.stationVisit && !this.aboardStarship
           ? `已恢复地表存档 · ${shuttleTransfer}` : "已恢复航行存档");
-      }
+      } else this.notify("未能恢复航行存档，请重试");
     };
     $("#flight-align").onclick = () => {
       if (this.scene?.walking) { this.notify("请先返回飞船，再对准目标"); return; }
@@ -323,7 +329,7 @@ export class FlightInterface {
     scene.setQuality($<HTMLSelectElement>("#flight-quality").value as RenderQuality);
     this.saved = null;
     this.setSaveStatus("loading");
-    this.syncResume();
+    this.setCheckpointAction();
     this.changed(true, id);
     $("#flight-ui").hidden = false;
     this.sync(true);
@@ -353,7 +359,9 @@ export class FlightInterface {
   stop(leavingPage = false) {
     const wasActive = this.active;
     const target = this.scene?.flightState()?.target;
-    if (this.active && this.autoSaveAllowed && !this.shotPreview) {
+    // A manual save explicitly replaces the protected checkpoint. Preserve
+    // progress made while its acknowledgement is still in flight.
+    if (this.active && (this.autoSaveAllowed || this.checkpointAction === "save") && !this.shotPreview) {
       const state = this.scene?.flightState();
       if (state) void this.store.save(state, leavingPage).catch(() => {});
     }
@@ -402,7 +410,12 @@ export class FlightInterface {
   private jumping = false;
   // A save/read may finish after the paused HUD has stopped sampling.
   private get canRestore() {
-    return this.active && !!this.saved && !this.jumping && !this.scene?.warping;
+    return this.active && !!this.saved && !this.checkpointAction && !this.jumping && !this.scene?.warping;
+  }
+  private setCheckpointAction(action?: "save" | "restore") {
+    this.checkpointAction = action;
+    $<HTMLButtonElement>("#flight-save").disabled = !!action;
+    this.syncResume();
   }
   private syncResume() {
     const button = $<HTMLButtonElement>("#flight-resume");
@@ -636,10 +649,9 @@ export class FlightInterface {
   }
   private async save(automatic: boolean) {
     const state = this.scene?.flightState();
-    if (!state || !this.active || this.saving) return;
-    this.saving = true;
+    if (!state || !this.active || this.checkpointAction) return;
     const generation = this.generation;
-    $<HTMLButtonElement>("#flight-save").disabled = true;
+    this.setCheckpointAction("save");
     reading("#flight-storage", "正在保存…");
     try {
       const source = await this.store.save(state);
@@ -647,7 +659,6 @@ export class FlightInterface {
       this.saved = state;
       this.setSaveStatus("ready");
       this.lastAutoElapsed = state.elapsed;
-      this.syncResume();
       $("#flight-storage").textContent =
         source === "server" ? "已保存 · 服务端" : "已保存 · 本机";
       if (!automatic) this.notify("航行状态已保存");
@@ -659,8 +670,7 @@ export class FlightInterface {
         );
       }
     } finally {
-      this.saving = false;
-      $<HTMLButtonElement>("#flight-save").disabled = false;
+      if (generation === this.generation) this.setCheckpointAction();
     }
   }
   private update(stats: FlightStats) {

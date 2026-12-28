@@ -149,6 +149,51 @@ test("主线程忙碌不会把已连接的服务或成功写入误判为离线",
   expect((await (await page.request.get("/api/flight/save")).json()).state.elapsed).toBe(43);
 });
 
+test("长任务后给已到达的 JSON 响应留出交付时间，停滞的正文仍有截止时间", async ({ page }) => {
+  const epoch = Date.UTC(2026, 0, 1);
+  await page.clock.install({ time: epoch });
+  await page.goto("/api/world");
+  await page.clock.pauseAt(epoch + 60_000);
+  await page.evaluate(async () => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const { world } = await import("/shared/flight-state.mjs");
+    const data = new TextEncoder().encode(JSON.stringify(world));
+    let body: ReadableStreamDefaultController<Uint8Array>;
+    window.fetch = async (_url, init) => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+        init!.signal!.addEventListener("abort", () => controller.error(new Error("timeout")));
+      },
+    }));
+    (window as any).checkConnect = (deliver: boolean) => {
+      const store = new FlightStore();
+      const start = performance.now();
+      (window as any).outcome = null;
+      void store.connect().then(() => {
+        (window as any).outcome = { online: store.online, ms: performance.now() - start };
+      });
+      if (deliver) setTimeout(() => { body.enqueue(data); body.close(); }, 6030);
+    };
+  });
+  const start = (deliver: boolean) => page.evaluate(deliver => (window as any).checkConnect(deliver), deliver);
+  const outcome = () => page.evaluate(() => (window as any).outcome);
+  await start(true);
+  // Fast forward without dispatching any timers while the main thread is busy.
+  await page.clock.fastForward(6000);
+  await page.clock.runFor(40);
+  expect(await outcome()).toEqual({ online: true, ms: 6030 });
+  await start(false);
+  await page.clock.fastForward(6000);
+  await page.clock.runFor(260);
+  expect(await outcome()).toEqual({ online: false, ms: 6250 });
+  await start(false);
+  await page.clock.runFor(2510);
+  const ordinary = await outcome();
+  expect(ordinary.online).toBe(false);
+  expect(ordinary.ms).toBeGreaterThanOrEqual(2500);
+  expect(ordinary.ms).toBeLessThanOrEqual(2510);
+});
+
 test("网络没有响应时仍按原期限返回有效本机存档并保留后续本机保存", async ({ page }) => {
   const checkpoint = await seedCheckpoint(page);
   await page.route("**/api/flight/save", () => { /* Deliberately leave the request unanswered. */ });
