@@ -44,6 +44,23 @@ async function holdResponse(page: Page, file: string) {
   return unblock;
 }
 
+async function openEarthObservation(page: Page) {
+  await openScene(page, "ultra");
+  await page.evaluate(async () => {
+    const state = (window as any).textureTest, scene = state.scene;
+    scene.resizeObserver.disconnect();
+    scene.renderObservation = () => {}; // Exercise selection and texture ownership without compiling every globe.
+    state.observe = async (body: string) => {
+      scene.setLoadingView(true);
+      await scene.selectBody(body, () => {});
+      cancelAnimationFrame(scene.frame);
+      scene.frame = 0;
+      scene.setLoadingView(false);
+    };
+    await state.observe("earth");
+  });
+}
+
 /** Exercise the real flight visibility, local and orbital samplers without
  * compiling a complete ship, HUD or terrain pass for every transition. */
 async function openEarthFlight(page: Page) {
@@ -184,6 +201,61 @@ test("米勒星旧低清图尚未返回时可完成高清选择", async ({ page 
   } finally { unblock(); }
 });
 
+test("超清切换只加载当前画面的行星，星图不会重载旧航行目标", async ({ page }) => {
+  await openScene(page, "ultra");
+  const result = await page.evaluate(async () => {
+    const { scene, cache } = (window as any).textureTest;
+    const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+    const { prepareTerrainFields } = await import("/shared/terrain-fields.mjs");
+    await prepareTerrainFields(["miller"]);
+    scene.resizeObserver.disconnect();
+    await scene.loadSpaceTextures();
+    scene.currentModel = { body: { id: "edmunds" } };
+    const ship = scene.dynamics = new ShipDynamics();
+    ship.jump("miller");
+    ship.target = "mann";
+    scene.flying = true;
+
+    const requested: string[] = [];
+    const load = cache.loader.loadAsync.bind(cache.loader);
+    cache.loader.loadAsync = (url: string) => {
+      if (/miller|mann|edmunds/.test(url)) requested.push(url.split("/textures/")[1]);
+      return load(url);
+    };
+    const reload = async () => {
+      await scene.reloadTextureQuality();
+      await Promise.all([...cache.surfaceMaps.values()].map(entry => entry.loading));
+      return requested.splice(0);
+    };
+    // Switch from orbit to the atlas while the new panorama is in flight.
+    const switching = reload();
+    scene.setLoadingView(true);
+    scene.showStarMap({ group: "black-hole", parent: "miller" }, document.createElement("div"), () => {});
+    cancelAnimationFrame(scene.frame);
+    scene.frame = 0;
+    scene.setLoadingView(false);
+    const atlas = await switching;
+    scene.hideStarMap();
+    scene.setLoadingView(true);
+    const transition = await reload();
+    scene.setLoadingView(false);
+    scene.flying = true;
+    const orbit = await reload();
+    scene.renderPolicy.mode = "surface";
+    const ground = await reload();
+    scene.leaveFlight();
+    const observation = await reload();
+    return { atlas, transition, orbit, ground, observation, width: cache.maximumWidth };
+  });
+  const expected = (id: string) => (result.width <= 2048 ? "low/" : "") + id
+    + (result.width >= 8192 ? "-8k.jpg" : "-4k.jpg");
+  expect(result.atlas).toEqual(["low/miller-4k.jpg"]);
+  expect(result.transition).toEqual([]);
+  expect(result.orbit).toEqual([expected("mann")]);
+  expect(result.ground).toEqual([expected("miller")]);
+  expect(result.observation).toEqual([expected("edmunds")]);
+});
+
 test("8K 地球第四张图阻塞时，降档释放前三张，再升档仅提交新批次", async ({ page }, info) => {
   test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
   await openScene(page, "ultra");
@@ -217,6 +289,72 @@ test("8K 地球第四张图阻塞时，降档释放前三张，再升档仅提�
       return scene.earthHighMaps.every((texture: any) => cache.resident.has(texture));
     })).toBe(true);
   } finally { unblock(); }
+});
+
+test("地球 8K 尚未完成时切换火星观测，立即中止队列且迟到图不会驻留", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
+  await openEarthObservation(page);
+  const unblock = await holdResponse(page, "earth-clouds-8k.jpg");
+  try {
+    const blocked = page.waitForRequest("**/textures/earth-clouds-8k.jpg");
+    await page.evaluate(() => (window as any).textureTest.scene.updateEarthDetail(0, performance.now()));
+    await blocked;
+    const result = await page.evaluate(async () => {
+      const { scene, observe, resident } = (window as any).textureTest;
+      const signal = scene.earthUpgrade.signal;
+      const switching = observe("mars");
+      const aborted = signal.aborted;
+      await switching;
+      return { aborted, active: scene.currentModel.body.id,
+        high: resident().filter((name: string) => /^earth-.*-8k\./.test(name)) };
+    });
+    expect(result).toEqual({ aborted: true, active: "mars", high: [] });
+    unblock();
+    await expect.poll(() => page.evaluate(() =>
+      (window as any).textureTest.disposed.includes("earth-clouds-8k.jpg"))).toBe(true);
+    await expect(page.locator("canvas")).toHaveAttribute("data-earth-maps", "4k");
+  } finally { unblock(); }
+});
+
+test("地球 8K 在短暂切换时复用，闲置一分钟后退至底图，返回可再次升级", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "紧凑设备无 8K 队列");
+  await openEarthObservation(page);
+  const result = await page.evaluate(async () => {
+    const { scene, observe, cache } = (window as any).textureTest;
+    await scene.loadEarthUpgrade();
+    const high = scene.earthHighMaps, base = scene.earthMaps, earth = scene.currentModel;
+    const disposed = high.map(() => 0);
+    high.forEach((texture: any, i: number) => texture.addEventListener("dispose", () => disposed[i]++));
+    const tick = (time: number) => {
+      scene.frameLimiter.reset();
+      scene.animate(time);
+      cancelAnimationFrame(scene.frame);
+      scene.frame = 0;
+    };
+    await observe("mars");
+    const start = performance.now();
+    tick(start + 55_000);
+    const retained = high === scene.earthHighMaps;
+    await observe("earth");
+    tick(start + 61_000);
+    const reused = high === scene.earthHighMaps && scene.earthObservationExpires === undefined;
+    await observe("mars");
+    const deadline = scene.earthObservationExpires;
+    await observe("moon");
+    const unchanged = deadline === scene.earthObservationExpires;
+    tick(performance.now() + 65_000);
+    const uniforms = earth.surface.material.uniforms;
+    const fallback = !scene.earthHighMaps && high.every((texture: any) => !cache.resident.has(texture))
+      && ["dayMap", "nightMap", "terrainMap", "cloudMap"].every((name, i) => uniforms[name].value === base[i])
+      && earth.layers.clouds.material.uniforms.cloudMap.value === base[3]
+      && [0, 1, 2, 3].every(i => uniforms["detailTile" + i].value === base[0]);
+    tick(performance.now() + 69_000);
+    await observe("earth");
+    scene.updateEarthDetail(0, performance.now());
+    return { retained, reused, unchanged, fallback, disposed };
+  });
+  expect(result).toEqual({ retained: true, reused: true, unchanged: true, fallback: true, disposed: [1, 1, 1, 1] });
+  await expect(page.locator("canvas")).toHaveAttribute("data-earth-maps", "8k");
 });
 
 test("月球远景不预载 8K，地球着陆保留高清，跨星系和异星地表释放并可恢复", async ({ page }, info) => {

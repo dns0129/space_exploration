@@ -8,7 +8,7 @@ import type { BodyId } from "./solar-system";
 const lowTextureSources = new Set(lowTextureManifest);
 const surfaceMapsByFile = new Map(Object.values(SURFACE_MAPS).map(map => [map.file, map]));
 const surfaceRetryMs = 20_000;
-const surfaceIdleMs = 60_000;
+export const surfaceIdleMs = 60_000;
 
 /** Upload density, height and light as one channel, bottom row first.
  * A full 8192×4096 RGBA canvas and its readback would each cost 128 MiB.

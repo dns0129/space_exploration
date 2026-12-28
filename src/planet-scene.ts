@@ -41,7 +41,7 @@ import { EarthDetail, earthDetailSampling } from "./earth-detail";
 import type { RenderQuality } from "./earth-detail";
 import { GRAPHICS_EVENT, FrameLimiter, readGraphics, writeGraphics, graphicsPreset, textureBudgetBytes } from "./graphics-settings";
 import type { GraphicsSettings } from "./graphics-settings";
-import { SceneTextures } from "./scene-textures";
+import { SceneTextures, surfaceIdleMs } from "./scene-textures";
 import { FlightRenderPolicy } from "./render-mode";
 import type { FlightRenderMode } from "./render-mode";
 import { surfaceMapRotation } from "./surface-map-pose";
@@ -389,6 +389,7 @@ export class SolarScene {
   /** Detach orbital and ground samplers before returning the 8K set to the
    * driver. A later visit can use the base maps without waiting on a reload. */
   private releaseEarthUpgrade() {
+    this.earthObservationExpires = undefined;
     this.earthUpgrade?.abort();
     this.earthUpgrade = undefined;
     this.earthUpgradeAt = 0;
@@ -450,8 +451,15 @@ export class SolarScene {
         this.renderer.domElement.dataset.earthFallback = "false";
       }
       this.surfaceMapBody = null;
-      if (!this.starMap?.active && this.currentModel) this.touchSurfaceMap(this.currentModel.body.id);
-      if (this.dynamics) this.touchSurfaceMap(this.dynamics.target);
+      // Both the previous observation and the last flight survive mode changes.
+      // Resolve the visible owner after loading. The atlas binds its own compact
+      // maps below, and an incoming selection retries against this revision.
+      if (!this.loadingView && !this.starMap?.active) {
+        const ground = this.flying && this.renderPolicy.mode === "surface"
+          ? this.dynamics?.environment.body.id : undefined;
+        const id = this.flying ? ground ?? this.dynamics?.target : this.currentModel?.body.id;
+        if (id) this.touchSurfaceMap(id, ground);
+      }
       this.useSystemBackground(this.backgroundSystem);
       this.flightFrameDirty = true;
       this.renderer.domElement.dataset.textureError = 'false';
@@ -511,6 +519,7 @@ export class SolarScene {
   private earthBatch?: AbortController;
   private readonly earthDetails = new Map<PlanetModel, EarthDetail>();
   private earthHighMaps?: THREE.Texture[];
+  private earthObservationExpires?: number;
   private earthUpgrade?: AbortController;
   private earthInDetailRange = false;
   private earthUpgradeAt = 0;
@@ -697,6 +706,12 @@ export class SolarScene {
     this.hideStarMap();
     this.leaveFlight();
     const version = ++this.selectionVersion;
+    // Stop the old close-up before waiting for the next body's downloads.
+    if (id !== "earth") {
+      if (this.earthUpgrade) this.releaseEarthUpgrade();
+      if (this.currentModel?.body.id === "earth")
+        for (const detail of this.earthDetails.values()) detail.clearTiles();
+    }
     await prepareTerrainFields([id]);
     await this.loadSpaceTextures();
     const maps =
@@ -718,7 +733,9 @@ export class SolarScene {
     this.planet.clear();
     this.planet.add(model.group);
     this.currentModel = model;
-    if (model.body.systemId && model.body.systemId !== "solar") this.releaseEarthUpgrade();
+    if (id === "earth") this.earthObservationExpires = undefined;
+    else if (model.body.systemId && model.body.systemId !== "solar") this.releaseEarthUpgrade();
+    else if (this.earthHighMaps) this.earthObservationExpires ??= performance.now() + surfaceIdleMs;
     this.releaseSurfaceMaps();
     if (model.body.hostStarId === "gargantua" && model.body.orbitRadiusKm) {
       // In body radii, place the same 3D source along the observation light.
@@ -754,6 +771,7 @@ export class SolarScene {
   showStarMap(selection: MapSelection, labels: HTMLElement, onSelect: (target: MapTarget) => void) {
     this.leaveFlight();
     if (!this.galaxy) return;
+    this.earthObservationExpires = undefined;
     this.starMap ??= new StarMapScene(this.renderer, this.hdr, this.skyFrame, labels, this.galaxy,
       id => this.modelForStarMap(id), onSelect);
     this.controls.enabled = false;
@@ -1575,7 +1593,12 @@ export class SolarScene {
     // This does not stream orbital maps, advance physics or wake rendering.
     if (time - this.mapCheck > 3000) {
       this.mapCheck = time;
-      this.releaseSurfaceMaps();
+      // Earth upgrades are a single batch outside the regular surface cache.
+      // Releasing it also trims that cache. Only the observation view owns this deadline.
+      if (this.earthObservationExpires !== undefined && time >= this.earthObservationExpires
+        && !this.flying && !this.starMap?.active && this.currentModel?.body.id !== "earth" && this.earthHighMaps)
+        this.releaseEarthUpgrade();
+      else this.releaseSurfaceMaps();
     }
     // Export the next frame at the player's selected resolution even
     // during movement. Device, preset and manual pixel limits still apply.
@@ -1727,6 +1750,7 @@ export class SolarScene {
     this.resetFlightEffects(dynamics);
     this.flightPaused = false;
     this.flying = true;
+    this.earthObservationExpires = undefined;
     if (placement) this.releaseSurfaceMaps();
     this.flightFrameDirty = true;
     this.renderPolicy.reset();
