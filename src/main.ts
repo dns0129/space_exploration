@@ -799,7 +799,7 @@ window.addEventListener("hashchange", async () => {
   if (id !== state.body || starMap?.active) void start(id);
 });
 window.addEventListener("pagehide", () => {
-  flight.stop();
+  flight.stop(true);
   scene?.dispose();
   scene = undefined;
   clearTimeout(toastTimer);

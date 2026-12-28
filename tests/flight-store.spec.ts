@@ -12,16 +12,37 @@ test("重新连接保留尚未同步的较新本机检查点，同步确认后�
     const destination = await store.save(local);
     await store.connect();
     const restored = await store.read();
+    const pending = localStorage.getItem("voyager-flight-pending-sync");
     const synced = await store.save({ ...local, elapsed: 58 });
     // After an acknowledged sync, an authoritative subsequent server save wins.
     await fetch("/api/flight/save", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...checkpoint, elapsed: 59 }) });
-    return { destination, restored, synced, final: await store.read() };
+    return { destination, restored, pending: pending && JSON.parse(pending), synced, final: await store.read() };
   }, { checkpoint, local });
   expect(result.destination).toBe("local");
   expect(result.restored).toEqual(local);
+  expect(result.pending).toEqual(local);
   expect(result.synced).toBe("server");
   expect(result.final).toEqual({ ...checkpoint, elapsed: 59 });
+});
+
+test("刷新后确认已到达本机服务的退出存档，再次读取能看到后续进度", async ({ page }) => {
+  const saved = await seedCheckpoint(page, "mann");
+  const result = await page.evaluate(async saved => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    // The previous page closed before the server's acknowledgement arrived.
+    const serialized = JSON.stringify(saved);
+    localStorage.setItem("voyager-flight-v1", serialized);
+    localStorage.setItem("voyager-flight-pending-sync", serialized);
+    const store = new FlightStore();
+    await store.connect();
+    const restored = await store.read();
+    const pending = localStorage.getItem("voyager-flight-pending-sync");
+    await fetch("/api/flight/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...saved, elapsed: 74 }) });
+    return { restored, pending, latest: await store.read() };
+  }, saved);
+  expect(result).toEqual({ restored: saved, pending: null, latest: { ...saved, elapsed: 74 } });
 });
 
 async function seedCheckpoint(page: Page, id = "earth") {
@@ -53,6 +74,7 @@ test("断开外网仍可从本机运行的游戏服务器读写曼恩星存档",
     const { FlightStore } = await import("/src/flight-store.ts");
     const store = new FlightStore();
     await store.connect();
+    if (!store.localServer) throw new Error("未识别本机服务器");
     const saved = await store.read();
     if (!saved) throw new Error("未能读取本机服务器存档");
     const source = await store.save({ ...saved, elapsed: 64 });
@@ -181,6 +203,34 @@ test("未恢复的检查点能跨过自动保存周期和退出，主动恢复�
   await page.locator("#mode-observe").click();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("voyager-flight-v1")!).elapsed)).toBeGreaterThan(saved.elapsed);
   expect((await read()).target).toBe(saved.target);
+});
+
+test("退出时跳过已确认的相同存档，变动的进度仍以保活请求写入本机服务", async ({ page }) => {
+  const saved = await seedCheckpoint(page, "edmunds");
+  const result = await page.evaluate(async saved => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const store = new FlightStore();
+    const writes: [number, boolean][] = [];
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      if (init?.method === "POST")
+        writes.push([JSON.parse(String(init.body)).elapsed, Boolean(init.keepalive)]);
+      return send(url, init);
+    };
+    try {
+      await store.connect();
+      await store.save(saved);
+      await store.save(saved, true);
+      const pending = localStorage.getItem("voyager-flight-pending-sync");
+      await store.save({ ...saved, elapsed: 73 }, true);
+      return { writes, pending, current: await store.read() };
+    } finally {
+      window.fetch = send;
+    }
+  }, saved);
+  expect(result).toEqual({ writes: [[saved.elapsed, false], [73, true]], pending: null, current: { ...saved, elapsed: 73 } });
+  const latest = await (await page.request.get("/api/flight/save")).json();
+  expect(latest.state).toEqual(result.current);
 });
 
 test("已连接后断网且没有本机副本时，重复读取均保留服务端存档", async ({ page, context }) => {

@@ -293,9 +293,15 @@ export class FlightInterface {
     this.scene = scene;
     const config = await this.store.connect();
     if (version !== this.generation) return false;
-    // Read before WebGL compilation competes with the save deadline. Attach
-    // both handlers immediately so cancelled launches cannot reject later.
+    // Attach both handlers immediately so cancelled launches cannot reject later.
     const checkpoint = this.store.read().then(saved => ({ saved }), () => null);
+    // The bundled server can finish a read while the main thread is still
+    // compiling shaders. Consume its response before that long task can
+    // trigger the offline fallback. Keep remote reads and static loads parallel.
+    if (this.store.localServer) {
+      await checkpoint;
+      if (version !== this.generation) return false;
+    }
     let ready: boolean;
     try {
       ready = await scene.enterFlight(id, config, onProgress, placement);
@@ -342,12 +348,12 @@ export class FlightInterface {
     });
     return true;
   }
-  stop() {
+  stop(leavingPage = false) {
     const wasActive = this.active;
     const target = this.scene?.flightState()?.target;
     if (this.active && this.autoSaveAllowed && !this.shotPreview) {
       const state = this.scene?.flightState();
-      if (state) void this.store.save(state).catch(() => {});
+      if (state) void this.store.save(state, leavingPage).catch(() => {});
     }
     this.shotPreview = false;
     this.shotReturn = undefined;

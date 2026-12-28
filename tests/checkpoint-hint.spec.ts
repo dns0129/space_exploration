@@ -23,10 +23,14 @@ test("换星后提示旧档保护和读档失败，保存或恢复后解除提�
     const layout = new PanelLayout(() => {});
     const checkpoint = (target: string) => ({ target, landedBody: target, camera: "chase", assist: true, elapsed: 0 });
     let saved: ReturnType<typeof checkpoint> | null = null;
-    let state = checkpoint("miller"), failRead = false;
+    let state = checkpoint("miller"), failRead = false, reading = false;
     Object.assign(hud, { store: {
+      localServer: true,
       async connect() { return {}; },
       async read() {
+        reading = true;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        reading = false;
         if (failRead) throw new Error("offline");
         return saved;
       },
@@ -36,7 +40,10 @@ test("换星后提示旧档保护和读档失败，保存或恢复后解除提�
       get inStation() { return state.target === "earth-station"; },
       get walking() { return this.inStation; },
       get aboardStarship() { return this.inStation; },
-      async enterFlight() { return true; },
+      async enterFlight() {
+        if (reading) throw Error("本机读档未完成就开始编译地表场景");
+        return true;
+      },
       setFlightHandler() {}, setFlightTargetHandler() {}, setFlightPaused() {}, setQuality() {}, leaveFlight() {},
       flightState: () => state,
       async prepareFlightRestore() {},
