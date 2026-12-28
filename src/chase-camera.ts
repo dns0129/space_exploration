@@ -4,23 +4,55 @@ import type { ShipDynamics } from "./ship-dynamics";
 
 const pitchAxis = new THREE.Vector3(1, 0, 0);
 const pitchReleaseSeconds = 0.65;
+const identity = new THREE.Quaternion();
 
-/** Only retain the visual pitch offset, never the previous orientation.
- * Manual steering then takes effect even while the launch pose eases out. */
+/** Ease a local visual offset so steering still applies immediately.
+ * The last displayed pose is used only to seed a new descent. */
 export class LaunchPitch {
-  private correction = 0;
+  private readonly previous = new THREE.Quaternion();
+  private readonly correction = new THREE.Quaternion();
+  private phase?: ShipDynamics["landingPhase"];
   private elapsed = 0;
+  private duration = 0;
 
-  reset() { this.correction = this.elapsed = 0; }
+  reset() {
+    this.phase = undefined;
+    this.duration = this.elapsed = 0;
+  }
 
-  update(ship: ShipDynamics, guided: number, dt: number) {
-    if (this.correction && ship.landingPhase === "manual" && !ship.warping) {
-      this.elapsed += dt;
-      if (this.elapsed < pitchReleaseSeconds)
-        return this.correction * (1 - THREE.MathUtils.smoothstep(this.elapsed, 0, pitchReleaseSeconds));
+  update(ship: ShipDynamics, heightKm: number, guided: number, dt: number, out: THREE.Quaternion) {
+    const phase = ship.landingPhase;
+    if (ship.warping || phase === "landed") {
+      this.reset();
+      return out.copy(ship.orientation);
     }
-    this.elapsed = 0;
-    return this.correction = guided;
+    if (phase === "ascending") {
+      this.correction.setFromAxisAngle(pitchAxis, guided);
+      this.elapsed = 0;
+      this.duration = guided ? pitchReleaseSeconds : 0;
+    } else {
+      if (phase === "descending" && (this.phase === "manual" || this.phase === "ascending")) {
+        // Guidance levels the physical ship on its first descent step. A
+        // paused redraw before that step must not consume the transition.
+        const speedKm = ship.velocity.length() * ship.config.unitsKm;
+        if (!dt || !speedKm) return out.copy(this.previous);
+        this.correction.copy(ship.orientation).invert().multiply(this.previous).normalize();
+        this.elapsed = 0;
+        // Descents only decelerate. At low altitude finish before contact
+        // so switching to the parked hull cannot expose a residual tilt.
+        this.duration = Math.min(pitchReleaseSeconds, dt + heightKm / speedKm);
+      }
+      if (this.duration) {
+        this.elapsed += dt;
+        if (this.elapsed >= this.duration) this.duration = 0;
+      }
+    }
+    if (this.duration) out.copy(this.correction)
+      .slerp(identity, THREE.MathUtils.smoothstep(this.elapsed, 0, this.duration)).premultiply(ship.orientation);
+    else out.copy(ship.orientation);
+    this.phase = phase;
+    this.previous.copy(out);
+    return out;
   }
 }
 
@@ -32,8 +64,8 @@ export function flightDisplayOrientation(
 ) {
   const guided = ship.landingPhase === "ascending" && !ship.landedBody
     ? (THREE.MathUtils.smoothstep(heightKm, 0.010, 0.045) - 1) * Math.PI / 2 : 0;
-  const pitch = launch?.update(ship, guided, dt) ?? guided;
-  return pitch ? out.setFromAxisAngle(pitchAxis, pitch).premultiply(ship.orientation) : out.copy(ship.orientation);
+  if (launch) return launch.update(ship, heightKm, guided, dt, out);
+  return guided ? out.setFromAxisAngle(pitchAxis, guided).premultiply(ship.orientation) : out.copy(ship.orientation);
 }
 
 function clampVertical(

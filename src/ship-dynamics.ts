@@ -980,11 +980,14 @@ export class ShipDynamics {
     return null;
   }
   private surfaceAttitude(normal: THREE.Vector3, ascending = false) {
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.orientation).projectOnPlane(normal);
-    // Once the nose points skyward the previous ground heading lives on the
-    // ship's underside. Reuse it instead of rolling toward geographic east.
-    if (ascending && forward.lengthSq() < 1e-8) {
-      forward.set(0, -1, 0).applyQuaternion(this.orientation).projectOnPlane(normal);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.orientation);
+    const climb = forward.dot(normal);
+    forward.projectOnPlane(normal);
+    // A vertical nose has no azimuth. Recover the original level heading
+    // from the belly when pointing up, or the roof when pointing down.
+    // This also handles returning to descent after an interrupted launch.
+    if (forward.lengthSq() < 1e-8) {
+      forward.set(0, climb > 0 ? -1 : 1, 0).applyQuaternion(this.orientation).projectOnPlane(normal);
     }
     if (forward.lengthSq() < 1e-8) forward.set(0, 1, 0).cross(normal);
     if (forward.lengthSq() < 1e-8) forward.set(1, 0, 0);
