@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { ShipDynamics, emptyInput } from "../src/ship-dynamics.ts";
-import { constrainChaseCamera, flightDisplayOrientation, frameChaseClimb } from "../src/chase-camera.ts";
+import { constrainChaseCamera, flightDisplayOrientation, frameChaseClimb, LaunchPitch } from "../src/chase-camera.ts";
 import { sampleSurface } from "../shared/spatial-frame.mjs";
 
 test("the displayed hull lifts before pitching, preserving launch azimuth and simulation attitude", () => {
@@ -34,6 +34,48 @@ test("the displayed hull lifts before pitching, preserving launch azimuth and si
         previous.copy(pose);
       }
       assert(pitch > .99999);
+    }
+  }
+});
+
+test("interrupting a low ascent releases only the remaining display pitch and preserves manual steering", () => {
+  for (const id of ["miller", "mann", "edmunds", "moon"]) {
+    for (const heightM of [3.75, 23, 50]) {
+      const ship = new ShipDynamics();
+      assert.equal(ship.placeOnSurface(id, [.47, .35, -.81]), null);
+      assert.equal(ship.takeOff(), null);
+      const launch = new LaunchPitch(), pose = new THREE.Quaternion();
+      const update = dt => flightDisplayOrientation(ship, ship.environment.groundAltitudeKm, pose, launch, dt);
+      const dt = 1 / 60;
+      for (let i = 0; i < 240 && ship.environment.groundAltitudeKm * 1000 < heightM; ++i)
+        ship.step(dt, emptyInput());
+      assert(Math.abs(ship.environment.groundAltitudeKm * 1000 - heightM) < 1);
+      const start = update(dt).clone();
+      const initial = start.angleTo(ship.orientation);
+      if (heightM === 3.75) assert(Math.abs(initial - Math.PI / 2) < 1e-6);
+      if (heightM === 23) assert(initial > 0.5 && initial < 1.2);
+      if (heightM === 50) assert(initial < 1e-6);
+      ship.step(dt, { ...emptyInput(), brake: true });
+      assert.equal(ship.landingPhase, "manual");
+      const checkpoint = ship.snapshot();
+      for (let i = 0; i < 10; ++i) assert(update(0).angleTo(start) < 1e-6);
+      assert.deepEqual(ship.snapshot(), checkpoint);
+      const previous = start.clone();
+      let remaining = initial;
+      for (let frame = 0; frame < 42; ++frame) {
+        ship.step(dt, { ...emptyInput(), yaw: 0.5 });
+        const physical = ship.orientation.clone();
+        update(dt);
+        assert(physical.equals(ship.orientation));
+        assert(previous.angleTo(pose) < 0.075, "no abrupt rotation on handoff");
+        const offset = physical.invert().multiply(pose);
+        assert(Math.abs(offset.y) + Math.abs(offset.z) < 1e-6, "manual heading applies immediately");
+        const next = pose.angleTo(ship.orientation);
+        assert(next <= remaining + 1e-6);
+        remaining = next;
+        previous.copy(pose);
+      }
+      assert(pose.equals(ship.orientation), "manual flight has no lingering visual offset");
     }
   }
 });

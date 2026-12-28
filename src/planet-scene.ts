@@ -8,7 +8,7 @@ import { SURFACE_MAPS } from "./body-textures";
 import type { PlanetModel } from "./planet-models";
 import { bodySystem, systemConfig } from "../shared/world-navigation.mjs";
 import { ShipDynamics, emptyInput } from "./ship-dynamics";
-import { constrainChaseCamera, flightDisplayOrientation, frameChaseClimb } from "./chase-camera";
+import { constrainChaseCamera, flightDisplayOrientation, frameChaseClimb, LaunchPitch } from "./chase-camera";
 import { FlightControls } from "./flight-controls";
 import { WalkingDynamics } from "./walking-dynamics";
 import { initializeWalkingPhysics, walkingPhysicsReady } from "./walking-physics";
@@ -499,6 +499,7 @@ export class SolarScene {
   private flightBoost = 0;
   private readonly bankRotation = new THREE.Quaternion();
   private readonly displayOrientation = new THREE.Quaternion();
+  private readonly launchPitch = new LaunchPitch();
   private readonly flightAxis = new THREE.Vector3(0, 0, 1);
   private readonly models = new Map<BodyId, PlanetModel>();
   private earthChart?: PlanetModel;
@@ -1859,6 +1860,7 @@ export class SolarScene {
     return walking ? { ...state, walking: { ...walking, camera: this.explorerCamera } } : state;
   }
   private resetFlightEffects(ship: ShipDynamics) {
+    this.launchPitch.reset();
     // Boost and nozzle power follow live controls. A paused checkpoint won't
     // interpolate either back to idle until the player resumes flying.
     this.flightBoost = 0;
@@ -1997,6 +1999,7 @@ export class SolarScene {
     if (this.walking) return;
     if (this.dynamics?.landingPhase !== "manual") return;
     this.flightFrameDirty = true;
+    this.launchPitch.reset();
     this.dynamics?.align();
     if (this.flying && this.dynamics) this.updateFlightCamera(1);
     this.flightControls?.clear();
@@ -2392,7 +2395,8 @@ export class SolarScene {
     const scale = this.renderedShipScale = flightSize === 1 ? this.shipScale
       : landerScale * Math.pow(this.shipScale / landerScale, flightSize);
     const surfaceView = environment.profile.solid ? 1-THREE.MathUtils.smoothstep(environment.groundAltitudeKm,20,50) : 0;
-    const heading = flightDisplayOrientation(ship, environment.groundAltitudeKm, this.displayOrientation);
+    const heading = flightDisplayOrientation(ship, environment.groundAltitudeKm, this.displayOrientation,
+      this.launchPitch, this.flightPaused ? 0 : delta);
     this.ship.group.position.set(0, this.ship.landingFootOffset * surfaceHull
       - ship.scale.kilometresToUniverseDistance(LANDING_CLEARANCE_KM) / scale * surfaceHull, 0).applyQuaternion(heading);
     this.ship.group.scale.setScalar(1);

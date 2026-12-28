@@ -91,8 +91,14 @@ test("曼恩星低空飞船的投影随高度移动，触地后连续并复用�
       const cockpit = sync();
       ship.camera = "chase";
       ship.step(.25, input);
-      ship.cancelLanding();
+      const interrupt = scene.landFlight("ascending");
       const manual = sync();
+      scene.setFlightPaused(true);
+      scene.animateFlight(.25, ship.elapsed * 1000, .25);
+      const paused = sync();
+      scene.setFlightPaused(false);
+      for (let i = 0; i < 3; ++i) scene.animateFlight(.25, (ship.elapsed + .25) * 1000, .25);
+      const released = sync();
       const landing = ship.startLanding();
       // 7.5 m after takeoff. The last stretch descends at 5 m/s.
       for (let i = 0; i < 4; ++i) ship.step(.25, input);
@@ -129,7 +135,7 @@ test("曼恩星低空飞船的投影随高度移动，触地后连续并复用�
       for (let i = 0; i < far.image.length; i += 4) {
         if ([0, 1, 2].some(c => Math.abs(far.image[i+c] - near.image[i+c]) > 32)) ++changed;
       }
-      return { takeoff, landing, rising, risingDraws, cockpit, manual, pitching, vertical, below, above, reused,
+      return { takeoff, landing, interrupt, rising, risingDraws, cockpit, manual, paused, released, pitching, vertical, below, above, reused,
         switchViews: [far.pose.external, near.pose.external], changed: changed / (width * height),
         samples: [high, low, parked].map(({ pose, draws, area }) => ({ pose, draws, area })),
         movement: Math.hypot(high.x - low.x, high.y - low.y) / width,
@@ -145,7 +151,11 @@ test("曼恩星低空飞船的投影随高度移动，触地后连续并复用�
   expect(Math.abs(result.vertical.level)).toBeLessThan(.001);
   expect(result.risingDraws).toBeGreaterThan(0);
   expect(result.cockpit).toMatchObject({ external: false, visible: false, jets: 0, casting: false });
+  expect(result.interrupt).toBeNull();
   expect(result.manual.phase).toBe("manual");
+  expect(result.manual.level).toBeGreaterThan(.999);
+  expect(result.paused.level).toBeCloseTo(result.manual.level, 6);
+  expect(Math.abs(result.released.level)).toBeLessThan(.001);
   expect(result.below.altitude).toBeGreaterThanOrEqual(780);
   expect(result.below.altitude).toBeLessThan(1000);
   expect(result.above.altitude).toBeGreaterThan(1000);

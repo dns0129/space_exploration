@@ -3,15 +3,37 @@ import { unitTerrainSampler } from "../shared/surface.mjs";
 import type { ShipDynamics } from "./ship-dynamics";
 
 const pitchAxis = new THREE.Vector3(1, 0, 0);
+const pitchReleaseSeconds = 0.65;
+
+/** Only retain the visual pitch offset, never the previous orientation.
+ * Manual steering then takes effect even while the launch pose eases out. */
+export class LaunchPitch {
+  private correction = 0;
+  private elapsed = 0;
+
+  reset() { this.correction = this.elapsed = 0; }
+
+  update(ship: ShipDynamics, guided: number, dt: number) {
+    if (this.correction && ship.landingPhase === "manual" && !ship.warping) {
+      this.elapsed += dt;
+      if (this.elapsed < pitchReleaseSeconds)
+        return this.correction * (1 - THREE.MathUtils.smoothstep(this.elapsed, 0, pitchReleaseSeconds));
+    }
+    this.elapsed = 0;
+    return this.correction = guided;
+  }
+}
 
 /** Guidance aims vertically as soon as contact ends. The 24 m hull first
  * lifts clear of the ground on its landing axis, then follows that heading.
  * Both cameras use this pose. It never changes the pilot's saved attitude. */
-export function flightDisplayOrientation(ship: ShipDynamics, heightKm: number, out: THREE.Quaternion) {
-  if (ship.landingPhase !== "ascending" || ship.landedBody || heightKm >= 0.045)
-    return out.copy(ship.orientation);
-  const pitch = THREE.MathUtils.smoothstep(heightKm, 0.010, 0.045);
-  return out.setFromAxisAngle(pitchAxis, (pitch - 1) * Math.PI / 2).premultiply(ship.orientation);
+export function flightDisplayOrientation(
+  ship: ShipDynamics, heightKm: number, out: THREE.Quaternion, launch?: LaunchPitch, dt = 0,
+) {
+  const guided = ship.landingPhase === "ascending" && !ship.landedBody
+    ? (THREE.MathUtils.smoothstep(heightKm, 0.010, 0.045) - 1) * Math.PI / 2 : 0;
+  const pitch = launch?.update(ship, guided, dt) ?? guided;
+  return pitch ? out.setFromAxisAngle(pitchAxis, pitch).premultiply(ship.orientation) : out.copy(ship.orientation);
 }
 
 function clampVertical(
