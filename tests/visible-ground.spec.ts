@@ -8,17 +8,19 @@ import { VisibleGround } from "../src/visible-ground";
 import type { WalkingDynamics } from "../src/walking-dynamics";
 import { buildWalkingTerrain, PATCH_HALF_EXTENT_M, terrainTopology } from "../src/walking-terrain";
 
-// Independent of the block bounds. A missing triangle must have all three
-// vertices outside one common plane, even using Float32 camera uniforms.
+// Independent of the block bounds. Every skipped triangle must be entirely
+// outside a side plane or be a back face in Float32 clip coordinates.
 function verifyIndices(camera: THREE.PerspectiveCamera, mesh: THREE.Mesh, source: THREE.BufferGeometry) {
   const mv = new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
   const m = mv.elements.map(Math.fround), p = camera.projectionMatrix.elements.map(Math.fround);
   const position = source.getAttribute("position"), mask = new Uint8Array(position.count);
+  const clip = new Float32Array(3 * position.count);
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
     const a = Math.fround(p[0] * Math.fround(m[0]*x + m[4]*y + m[8]*z + m[12]));
     const b = Math.fround(p[5] * Math.fround(m[1]*x + m[5]*y + m[9]*z + m[13]));
     const w = -Math.fround(m[2]*x + m[6]*y + m[10]*z + m[14]);
+    clip[3*i] = a; clip[3*i+1] = b; clip[3*i+2] = w;
     mask[i] = (a > w ? 1 : 0) | (a < -w ? 2 : 0) | (b > w ? 4 : 0) | (b < -w ? 8 : 0);
   }
   const ids = source.index!.array, kept = mesh.geometry.index!.array;
@@ -27,8 +29,16 @@ function verifyIndices(camera: THREE.PerspectiveCamera, mesh: THREE.Mesh, source
   let j = 0;
   for (let i = start; i < end; i += 3) {
     if (j < visible && ids[i] === kept[j] && ids[i+1] === kept[j+1] && ids[i+2] === kept[j+2]) j += 3;
-    else if (!(mask[ids[i]] & mask[ids[i+1]] & mask[ids[i+2]]))
-      throw new Error(`${mesh.name} dropped a potentially visible triangle at index ${i}`);
+    else if (!(mask[ids[i]] & mask[ids[i+1]] & mask[ids[i+2]])) {
+      // The signed area before perspective division works across w=0.
+      const a = 3*ids[i], b = 3*ids[i+1], c = 3*ids[i+2];
+      const area = clip[a] * (clip[b+1]*clip[c+2] - clip[b+2]*clip[c+1])
+        + clip[a+1] * (clip[b+2]*clip[c] - clip[b]*clip[c+2])
+        + clip[a+2] * (clip[b]*clip[c+1] - clip[b+1]*clip[c]);
+      if (mesh.name !== "complete-surface-globe" || Array.isArray(mesh.material)
+          || mesh.material.side !== THREE.FrontSide || !(area < 0))
+        throw new Error(`${mesh.name} dropped a potentially visible triangle at index ${i}`);
+    }
   }
   expect(j).toBe(visible);
   expect(j).toBeLessThan(end - start);
@@ -98,9 +108,35 @@ test("三处真实地形的裁剪保持索引顺序、接缝和浮动原点，�
       surface.update(ship, camera, sun);
       expect(globe.geometry.drawRange).toEqual({ start: 0, count: Infinity });
       const full = globe.geometry;
-      selection.update(camera, globe);
+      const front = selection.update(camera, globe).visible;
       verifyIndices(camera, globe, full);
       selection.restore();
+      globe.material.side = THREE.DoubleSide;
+      const both = selection.update(camera, globe).visible;
+      expect(both).toBeGreaterThan(front);
+      verifyIndices(camera, globe, full);
+      selection.restore();
+      globe.material.side = THREE.FrontSide;
+      expect(selection.update(camera, globe).visible).toBe(front);
+      selection.restore();
+      // Scaling changes the distance in mesh space. Fall back to the same
+      // frustum selection as a double-sided material. Displacement can
+      // invalidate even those bounds, so it must use the full geometry.
+      globe.scale.setScalar(.5);
+      const scaled = selection.update(camera, globe).visible;
+      verifyIndices(camera, globe, full);
+      selection.restore();
+      globe.material.side = THREE.DoubleSide;
+      expect(selection.update(camera, globe).visible).toBe(scaled);
+      selection.restore();
+      globe.material.side = THREE.FrontSide;
+      globe.scale.setScalar(1);
+      globe.material.displacementMap = new THREE.Texture();
+      expect(selection.update(camera, globe).visible).toBe(full.index!.count / 3);
+      expect(globe.geometry).toBe(full);
+      selection.restore();
+      globe.material.displacementMap.dispose();
+      globe.material.displacementMap = null;
       // A new nearby landing site rewrites the same geometry's positions.
       const next = up.clone().addScaledVector(forward, 75 / origin.length()).normalize();
       expect(ship.placeOnSurface(id, next.toArray())).toBeNull();

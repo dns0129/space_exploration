@@ -4,7 +4,7 @@ import * as THREE from "three";
 // contain 192. Consecutive groups of 24 stay inside a single row in both.
 const stride = 24 * 3;
 
-function createView(mesh: THREE.Mesh, index: THREE.BufferAttribute, release: () => void) {
+function createView(horizon: boolean, mesh: THREE.Mesh, index: THREE.BufferAttribute, release: () => void) {
   const source = mesh.geometry, proxy = new THREE.BufferGeometry();
   const attributes = [];
   for (const name in source.attributes) {
@@ -23,10 +23,48 @@ function createView(mesh: THREE.Mesh, index: THREE.BufferAttribute, release: () 
   const groups = Math.ceil(index.count / stride);
   source.addEventListener("dispose", release);
   return { mesh, source, proxy, attributes, release, index, compact, previous: new THREE.Matrix4(),
+    back: horizon ? new Float32Array(groups) : undefined, distance: Infinity,
     bounds: new Float32Array(groups * 6), visible: new Uint8Array(groups),
     indexVersion: -1, positionVersion: -1, start: -1, end: -1 };
 }
 type View = NonNullable<ReturnType<typeof createView>>;
+
+/**
+ * The horizon is a translated, non-deforming mesh. A triangle with normal
+ * n and vertex a cannot face any camera within dot(n,a)/|n| of the local
+ * origin. Store the smallest safe radius in each block. Using L1 lengths
+ * only shrinks it. Degenerate or mixed-facing blocks retain ordinary clipping.
+ */
+function backRadius(position: ArrayLike<number>, ids: ArrayLike<number>, start: number, end: number) {
+  let limit = Infinity;
+  for (let i = start; i < end; i += 3) {
+    const a = 3 * ids[i], b = 3 * ids[i+1], c = 3 * ids[i+2];
+    const x = position[a], y = position[a+1], z = position[a+2];
+    const ux = position[b]-x, uy = position[b+1]-y, uz = position[b+2]-z;
+    const vx = position[c]-x, vy = position[c+1]-y, vz = position[c+2]-z;
+    const nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
+    const offset = nx*x + ny*y + nz*z;
+    if (!(offset > 0)) return 0;
+    const normal = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+    const edges = Math.abs(ux) + Math.abs(uy) + Math.abs(uz) + Math.abs(vx) + Math.abs(vy) + Math.abs(vz);
+    const radius = Math.abs(x) + Math.abs(y) + Math.abs(z) + edges;
+    // Both endpoints can move by e during Float32 projection. Reserve
+    // room for the two edge errors and the camera-to-vertex vector.
+    const e = .0001 + 3e-6 * radius;
+    const margin = 2*e * (edges + 2*e) * (2*radius + e);
+    if (offset <= margin) return 0;
+    limit = Math.min(limit, (offset - margin) / normal - 2*e);
+  }
+  return limit;
+}
+
+// A scaled or rotated model needs the eye in its own local coordinates.
+// Keep the ordinary frustum test if a new transform is introduced.
+function translationOnly(matrix: THREE.Matrix4) {
+  const m = matrix.elements;
+  return m[0] === 1 && m[5] === 1 && m[10] === 1 &&
+    m[1] === 0 && m[2] === 0 && m[4] === 0 && m[6] === 0 && m[8] === 0 && m[9] === 0;
+}
 
 /** Bound the actual displaced triangles, including the duplicate pole and seam
  * vertices. A rebase changes only the matrix, not these local coordinates. */
@@ -40,6 +78,7 @@ function rebuild(view: View, position: THREE.BufferAttribute) {
       x0 = Math.min(x0,x); y0 = Math.min(y0,y); z0 = Math.min(z0,z);
       x1 = Math.max(x1,x); y1 = Math.max(y1,y); z1 = Math.max(z1,z);
     }
+    if (view.back) view.back[off / stride] = backRadius(xyz, ids, off, end);
     b[k] = x0; b[k+1] = y0; b[k+2] = z0;
     b[k+3] = x1; b[k+4] = y1; b[k+5] = z1;
   }
@@ -101,10 +140,11 @@ export class VisibleGround {
     const total = (end - start) / 3, position = g.attributes.position;
     this.stats.original += total;
     if (mesh.castShadow || g.groups.length || Array.isArray(mesh.material)
+        || ("displacementMap" in mesh.material && mesh.material.displacementMap)
         || ("wireframe" in mesh.material && mesh.material.wireframe) ||
         !(position instanceof THREE.BufferAttribute) || position.itemSize !== 3 || position.normalized ||
         start < 0 || start % 3 || end % 3) return total;
-    if (!view) view = this.views[slot] = createView(mesh, g.index, () => this.release(slot));
+    if (!view) view = this.views[slot] = createView(slot === 0, mesh, g.index, () => this.release(slot));
     if (!view) return total;
     for (const a of view.attributes) {
       if (a.input.version === a.version) continue;
@@ -112,11 +152,19 @@ export class VisibleGround {
       a.version = a.input.version;
     }
     mesh.updateWorldMatrix(true, false);
-    this.clip.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld).premultiply(camera.projectionMatrix);
+    this.clip.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
+    const eye = camera.matrixWorld.elements, origin = mesh.matrixWorld.elements;
+    const distance = view.back && (camera as THREE.PerspectiveCamera).isPerspectiveCamera
+      && mesh.material.side === THREE.FrontSide && translationOnly(mesh.matrixWorld)
+      ? Math.hypot(eye[12]-origin[12], eye[13]-origin[13], eye[14]-origin[14]) : Infinity;
+    this.clip.premultiply(camera.projectionMatrix);
     const moved = view.positionVersion !== position.version || view.indexVersion !== g.index.version;
     const changed = moved || start !== view.start || end !== view.end;
     if (moved) rebuild(view, position);
-    if (changed || !view.previous.equals(this.clip)) this.filter(view, start, end, changed);
+    if (changed || distance !== view.distance || !view.previous.equals(this.clip)) {
+      view.distance = distance;
+      this.filter(view, start, end, changed);
+    }
     const kept = view.proxy.drawRange.count / 3;
     if (kept < total) mesh.geometry = view.proxy;
     return kept;
@@ -133,7 +181,7 @@ export class VisibleGround {
     const first = Math.floor(start / stride), last = Math.ceil(end / stride);
     const { visible, compact } = view;
     for (let i = first; i < last; i++) {
-      const keep = intersects(view.bounds, i * 6, planes);
+      const keep = view.back && view.back[i] > view.distance ? 0 : intersects(view.bounds, i * 6, planes);
       if (visible[i] !== keep) { visible[i] = keep; changed = true; }
     }
     if (!changed) return;
