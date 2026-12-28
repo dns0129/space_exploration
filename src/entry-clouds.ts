@@ -3,6 +3,7 @@ export const entryClouds = /* glsl */ `
   uniform vec3 up, sun, cloudColor;
   uniform vec4 boundaryAir;
   uniform float altitude, radius, cloudVolume, cloudScale, cloudCoverage, cloudKind, time, showSolarDisk;
+  uniform float cumulusEdge;
   // A shallow layer of suspended water, ice or dust. The height and path are
   // in kilometres. Cap a grazing ray's path at the curved horizon and stop
   // at any nearer solid surface, with no extra noise lookups or ray steps.
@@ -96,7 +97,9 @@ export const entryClouds = /* glsl */ `
       vec3 point = up * radial + ray * t;
       float h = (groundC + 2.0 * b * t + t * t) / (length(point) + radius) / cloudScale;
       if (h > 1.6 && h < 16.0) {
-        if (h > 7.2 && h < 7.8) continue;
+        // The upper deck begins at 7.8. For the unsheared low deck billow
+        // is at most 1.5, giving a top below 3.6 + 2.2 + 1.5 * 0.7 = 6.85.
+        if (h < 7.8 && h > (cloudKind > 0.5 ? 7.2 : 6.9)) continue;
         vec3 p = point * (0.065 / cloudScale) + vec3(time * 0.0007, 0.0, time * 0.0003);
         // Nearby cumulus needs gaps across the pilot's field of view. Entry
         // banks use broader weather, but reusing that domain below 6 km made
@@ -107,6 +110,7 @@ export const entryClouds = /* glsl */ `
           p += vec3(0.14, -0.04, 0.18) * h;
         }
         float weather = cloudKind > 0.5 ? weatherNoise(p) : entryNoise(p);
+        if (cloudKind < 0.5 && h < 7.8 && h > 4.67 + weather * 2.2) continue;
         vec3 tuft = p * 3.9 + vec3(17.2, 4.1, 11.8);
         vec4 billowSample = cloudKind > 0.5
           ? vec4(weatherNoise(tuft),0.0,0.0,0.0) : entryNoiseGradient(tuft);
@@ -119,6 +123,12 @@ export const entryClouds = /* glsl */ `
           float detail = weatherNoise(p * 38.0 + wisp * 1.8);
           billow += (wisp - 0.5) * 0.58 + (detail - 0.5) * 0.42;
           weather += (curl - 0.5) * 0.28;
+        } else if (cumulusEdge > 0.0 && h < 7.8) {
+          // Reuse the same wind-advected sample at every quality. Keep the
+          // base soft overhead and suppress subpixel detail at the horizon.
+          float rangeKm = t / cloudScale;
+          float resolved = smoothstep(2.5, 8.0, rangeKm) * (1.0 - smoothstep(35.0, 105.0, rangeKm));
+          billow += (wisp - 0.5) * min(cumulusEdge, 1.0) * resolved;
         }
         float localTop = 10.5 + weather * 4.0 + billow;
         float shape = smoothstep(7.8, 8.9, h)
@@ -135,7 +145,7 @@ export const entryClouds = /* glsl */ `
           extinction = h < 7.8 ? (polar ? 0.12 : arid ? 0.18 : 0.53)
                                : (polar ? 0.28 : arid ? 0.32 : 0.38);
           if (density < 0.0001) continue;
-        }
+        } else if (density == 0.0) continue;
         float alpha = 1.0 - exp(-density * stepLength * (extinction / cloudScale));
         vec3 radialUp = normalize(point);
         float solarElevation = dot(radialUp, sunDirection);

@@ -107,7 +107,7 @@ export class SurfaceScene {
     up: { value: new THREE.Vector3() }, sun: { value: new THREE.Vector3() },
     altitude: { value: 0 }, radius: { value: 6371 }, time: { value: 0 },
     cloudVolume: { value: 0 }, cloudScale: { value: 1 }, cloudCoverage: { value: 0 }, cloudKind: { value: 0 },
-    cloudColor: { value: new THREE.Color() }, showSolarDisk: { value: 1 },
+    cloudColor: { value: new THREE.Color() }, cumulusEdge: { value: 0 }, showSolarDisk: { value: 1 },
     boundaryAir: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   private readonly tracks = new GroundTracks();
@@ -369,6 +369,7 @@ export class SurfaceScene {
     uniforms.cloudVolume.value = weather.opacity * (1 - THREE.MathUtils.smoothstep(cameraAltitudeKm, 18 * weather.scale, 36 * weather.scale));
     uniforms.cloudScale.value = weather.scale;
     uniforms.cloudCoverage.value = weather.coverage;
+    uniforms.cumulusEdge.value = weather.cumulusEdge ?? 0;
     uniforms.cloudColor.value.set(weather.tint);
     uniforms.time.value = ship.elapsed;
   }
