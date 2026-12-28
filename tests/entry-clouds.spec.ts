@@ -23,6 +23,7 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
       mesh.material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
       expect(sky.uniforms.altitude.value).toBeCloseTo(altitude, 5);
       expect(sky.uniforms.cloudKind.value).toBe(kinds[id]);
+      expect(!!sky.defines.TIDAL_CLOUDS).toBe(kinds[id] !== 0);
       if (id === "moon") {
         expect(sky.uniforms.terrainClouds.value).toBe(0);
         expect(shader.fragmentShader).not.toContain("scatterViewClouds");
@@ -60,7 +61,9 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
         expect(sky.uniforms.cloudVolume.value).toBeCloseTo(0.5, 5);
         expect(shader.uniforms.groundCloudMapBlend.value).toBeCloseTo(0.5, 5);
       }
+      const skyVersion = sky.version;
       scene.updateSky(ship, camera, sun, ship.environment, false);
+      expect(sky.version).toBe(skyVersion);
       expect(sky.uniforms.terrainClouds.value).toBe(0);
       expect(sky.uniforms.cloudKind.value).toBe(kinds[id]);
     }
@@ -220,7 +223,21 @@ test("三颗行星的晨空在各档位有颜色，被地面挡住的天空像�
         surface.configureLighting(lightingQuality(["standard", "high", "ultra"][index]));
         surface.updateSky(ship, camera, sun, ship.environment, true);
         renderer.render(scene, camera);
-        results.push({ id, sky: brightness(12), ground: brightness(2), error: gl.getError() });
+        const material = surface.sky.material;
+        if (material.defines.TIDAL_CLOUDS !== true) throw Error("Missing tidal sky");
+        const specialized = new Uint8Array(16 * 16 * 4);
+        const dynamic = new Uint8Array(specialized.length);
+        gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, specialized);
+        const sky = brightness(12), ground = brightness(2);
+        // Render the same cloud field via the general weather path. The
+        // next update must select the tidal program again without a new body.
+        delete material.defines.TIDAL_CLOUDS;
+        material.needsUpdate = true;
+        renderer.render(scene, camera);
+        gl.readPixels(0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, dynamic);
+        surface.updateSky(ship, camera, sun, ship.environment, true);
+        results.push({ id, sky, ground, error: gl.getError(), restored: material.defines.TIDAL_CLOUDS,
+          same: specialized.every((v, i) => v === dynamic[i]) });
       }
       return results;
     } finally {
@@ -231,6 +248,8 @@ test("三颗行星的晨空在各档位有颜色，被地面挡住的天空像�
   expect(errors).toEqual([]);
   for (const sample of samples) {
     expect(sample.error).toBe(0);
+    expect(sample.restored, sample.id).toBe(true);
+    expect(sample.same, sample.id).toBe(true);
     expect(sample.sky, sample.id).toBeGreaterThan(35);
     expect(sample.ground, sample.id).toBe(0);
   }

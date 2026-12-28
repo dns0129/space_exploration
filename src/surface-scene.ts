@@ -355,6 +355,14 @@ export class SurfaceScene {
     uniforms.color.value.set(env.profile.sky);
     uniforms.altitude.value = cameraAltitudeKm;
     uniforms.cloudKind.value = groundMaterialKind(env.body.id);
+    // Compile out procedural noise gradients on the three wind-swept
+    // worlds. Their different weather and light remain uniforms.
+    const tidalSky = uniforms.cloudKind.value > 0;
+    if (!!this.skyMaterial.defines.TIDAL_CLOUDS !== tidalSky) {
+      if (tidalSky) this.skyMaterial.defines.TIDAL_CLOUDS = true;
+      else delete this.skyMaterial.defines.TIDAL_CLOUDS;
+      this.skyMaterial.needsUpdate = true;
+    }
     const terrain = local ? uniforms.cloudKind.value : 0;
     const weather = atmosphereCloudProfile(env.body.id, env.body.atmosphereKm ?? 0);
     uniforms.terrainClouds.value = Number(local && env.profile.solid && weather.opacity > 0);

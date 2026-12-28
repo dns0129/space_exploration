@@ -4,6 +4,11 @@ export const entryClouds = /* glsl */ `
   uniform vec4 boundaryAir;
   uniform float altitude, radius, cloudVolume, cloudScale, cloudCoverage, cloudKind, time, showSolarDisk;
   uniform float cumulusEdge;
+  // The three tidal skies share a compiled volume sampler. Keep the uniform
+  // path for mixed terrain materials and the remaining planetary skies.
+  #ifndef TIDAL_CLOUDS
+    #define TIDAL_CLOUDS (cloudKind > 0.5)
+  #endif
   // A shallow layer of suspended water, ice or dust. The height and path are
   // in kilometres. Cap a grazing ray's path at the curved horizon and stop
   // at any nearer solid surface, with no extra noise lookups or ray steps.
@@ -99,7 +104,7 @@ export const entryClouds = /* glsl */ `
       if (h > 1.6 && h < 16.0) {
         // The upper deck begins at 7.8. For the unsheared low deck billow
         // is at most 1.5, giving a top below 3.6 + 2.2 + 1.5 * 0.7 = 6.85.
-        if (h < 7.8 && h > (cloudKind > 0.5 ? 7.2 : 6.9)) continue;
+        if (h < 7.8 && h > (TIDAL_CLOUDS ? 7.2 : 6.9)) continue;
         vec3 p = point * (0.065 / cloudScale) + vec3(time * 0.0007, 0.0, time * 0.0003);
         // Nearby cumulus needs gaps across the pilot's field of view. Entry
         // banks use broader weather, but reusing that domain below 6 km made
@@ -109,16 +114,16 @@ export const entryClouds = /* glsl */ `
           p = windShear(p, shear);
           p += vec3(0.14, -0.04, 0.18) * h;
         }
-        float weather = cloudKind > 0.5 ? weatherNoise(p) : entryNoise(p);
-        if (cloudKind < 0.5 && h < 7.8 && h > 4.67 + weather * 2.2) continue;
+        float weather = TIDAL_CLOUDS ? weatherNoise(p) : entryNoise(p);
+        if (!TIDAL_CLOUDS && h < 7.8 && h > 4.67 + weather * 2.2) continue;
         vec3 tuft = p * 3.9 + vec3(17.2, 4.1, 11.8);
-        vec4 billowSample = cloudKind > 0.5
+        vec4 billowSample = TIDAL_CLOUDS
           ? vec4(weatherNoise(tuft),0.0,0.0,0.0) : entryNoiseGradient(tuft);
         float billow = billowSample.x;
         // The volume contains no longitude cut or fixed direction of stripes.
         // Wind and erosion run in the same continuous frame on approach.
         float wisp = weatherNoise(p * 10.8 + billow * 2.5);
-        if (cloudKind > 0.5) {
+        if (TIDAL_CLOUDS) {
           float curl = weatherNoise(p.zxy * 2.3 + vec3(1.54, 0.38, 8.1));
           float detail = weatherNoise(p * 38.0 + wisp * 1.8);
           billow += (wisp - 0.5) * 0.58 + (detail - 0.5) * 0.42;
@@ -141,7 +146,7 @@ export const entryClouds = /* glsl */ `
         // Moist cumulus rolls over the water. In cold, dry air the lower
         // deck thins, leaving the faster upper winds visible through it.
         float extinction = h < 7.8 ? 0.28 : 0.42;
-        if (cloudKind > 0.5) {
+        if (TIDAL_CLOUDS) {
           extinction = h < 7.8 ? (polar ? 0.12 : arid ? 0.18 : 0.53)
                                : (polar ? 0.28 : arid ? 0.32 : 0.38);
           if (density < 0.0001) continue;
@@ -154,7 +159,7 @@ export const entryClouds = /* glsl */ `
         float sunset = exp(-sunHeight * sunHeight);
         float topLight = h < 7.8 ? smoothstep(1.6, lowTop, h) : smoothstep(7.8, localTop, h);
         float diffuse;
-        if (cloudKind > 0.5) {
+        if (TIDAL_CLOUDS) {
           // Only the slope toward the disk affects the lighting. Compare two
           // hardware-filtered values instead of hashing eight lattice corners.
           float slope = billowSample.x - weatherNoise(tuft + lightStep);
@@ -166,7 +171,7 @@ export const entryClouds = /* glsl */ `
         float sculpted = (0.42 + diffuse * 0.58) * (0.62 + topLight * 0.38);
         vec3 color = mix(vec3(0.009, 0.014, 0.026), vec3(0.87, 0.93, 1.0), day);
         color *= sculpted + (1.0 - density) * forward * 0.62;
-        if (cloudKind > 0.5) {
+        if (TIDAL_CLOUDS) {
           float rim = (1.0 - min(1.0,density)) * (0.35 + diffuse) * day;
           color *= 0.74 + 0.46 * topLight + 0.38 * (wisp - 0.5);
           color += vec3(0.82,0.92,1.0) * rim * (0.32 + forward * 0.78);
@@ -198,7 +203,7 @@ export const entryClouds = /* glsl */ `
     vec3 point = up * radial + ray * t;
     vec3 p = point * (0.011 / cloudScale) + vec3(time * 0.0002, 0.0, time * 0.0005);
     float opacity;
-    if (cloudKind > 0.5) {
+    if (TIDAL_CLOUDS) {
       // Fine, wind-combed cirrus. Use the same interpolated volume as the
       // cumulus rather than marching a third cloud deck or hashing a grid.
       bool polar = cloudKind > 1.5 && cloudKind < 2.5;
