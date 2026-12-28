@@ -72,7 +72,20 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await expect(page.locator("#flight-altitude")).toHaveText("离地 0 m");
   await expectNoticeClear(page);
   await expectReachable(page, "#flight-exit", "#flight-land", "#focus-hud");
-  if (mobile) await expectSurfaceReadings(page, false);
+  if (mobile) {
+    await expectSurfaceReadings(page, false);
+    await page.setViewportSize({ width: 320, height: 480 });
+    const controls = page.locator(".flight-touch");
+    const navigation = page.locator('[data-panel="navigation"] > .ui-panel-toggle');
+    await expect(controls).toBeHidden();
+    await expectReachable(page, "#flight-exit", "#flight-land");
+    // The lift pad remains a way to launch if navigation is folded.
+    await navigation.tap();
+    await expectReachable(page, '[data-flight-input="KeyR"]');
+    await navigation.tap();
+    await expect(controls).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
   await expect(page.locator("#flight-marker")).toBeHidden();
   await expect(page.locator(".flight-crosshair")).toBeHidden();
 
@@ -102,7 +115,7 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   if (mobile) {
     await expect(page.locator("#flight-nearest")).toHaveText("埃德蒙斯星");
     await expect(page.locator("#flight-altitude")).toContainText("红岩盆地");
-    const viewports = [[740, 393], [568, 320], [530, 320], [844, 390], [915, 412], [320, 568], [320, 724]];
+    const viewports = [[740, 393], [568, 320], [530, 320], [844, 390], [915, 412], [320, 480], [320, 568], [320, 724]];
     const padsToggle = page.locator('[data-panel="touch"] > .ui-panel-toggle');
     for (const [width, height] of viewports) {
       const size = { width, height };

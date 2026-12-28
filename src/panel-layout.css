@@ -667,6 +667,12 @@
   .observatory .ui-workspace .flight-touch { --pad-key: 38px; }
 }
 @media (max-height: 620px) and (orientation: portrait) {
+  /* A parked lander only responds to lift. Free the view while the takeoff
+     button is available, keeping the pilot's own fold state for walking. */
+  #flight-ui[data-landed="true"][data-exploration="ship"]
+      .ui-workspace-flight:has(.flight-navigation[data-collapsed="false"]) .flight-touch {
+    display: none !important;
+  }
   .observatory .ui-workspace-flight .flight-touch .ui-panel-toggle { min-height: 27px; height: 27px; }
   .observatory .ui-workspace-flight .flight-touch .ui-panel-inner { padding-block: 1px; }
   .observatory .ui-workspace-flight .flight-instruments .ui-panel-inner { padding-block: 4px; }
