@@ -14,7 +14,7 @@ test("浅海水波、冰雪和红砂足迹的范围裁剪不改变颜色、法�
     const geometry = new THREE.PlaneGeometry(2, 2);
     renderer.setRenderTarget(target);
     const east = new THREE.Vector3(1, 0, 0), north = new THREE.Vector3(0, 0, 1);
-    const checks = [];
+    const checks = [], iceWraps = [];
     for (const id of ["miller", "mann", "edmunds"]) {
       const tracks = new GroundTracks();
       const { trailCount, trailBounds } = tracks.uniforms;
@@ -79,6 +79,24 @@ test("浅海水波、冰雪和红砂足迹的范围裁剪不改变颜色、法�
         }
         checks.push({ id, step, difference, affected });
       }
+      if (id === "mann") {
+        // At the same physical point a change of local origin can wrap the
+        // near grain by a full 2048 m, independently along either axis.
+        trailCount.value = 0;
+        uniforms.center.value.set(8, -4);
+        for (const slope of [false, true]) {
+          uniforms.slopePass.value = slope;
+          uniforms.fieldOffset.value.set(0, 0);
+          const baseline = sample();
+          for (const [x, y] of [[2048, 0], [0, -2048]]) {
+            uniforms.fieldOffset.value.set(x, y);
+            const wrapped = sample();
+            let delta = 0;
+            for (let k = 0; k < baseline.length; k++) delta += Math.abs(wrapped[k] - baseline[k]);
+            iceWraps.push({ slope, x, y, mean: delta / (3 * width * height) });
+          }
+        }
+      }
       scene.remove(mesh);
       material.dispose();
     }
@@ -86,10 +104,13 @@ test("浅海水波、冰雪和红砂足迹的范围裁剪不改变颜色、法�
     target.dispose();
     grain.dispose();
     renderer.dispose();
-    return checks;
+    return { checks, iceWraps };
   });
-  expect(results).toHaveLength(9);
-  for (const check of results) {
+  expect(results.iceWraps).toHaveLength(4);
+  // Allow the small UV precision loss from multiplying by the rotated axes.
+  for (const wrap of results.iceWraps) expect(wrap.mean, JSON.stringify(wrap)).toBeLessThan(1);
+  expect(results.checks).toHaveLength(9);
+  for (const check of results.checks) {
     expect(check.affected, JSON.stringify(check)).toBeGreaterThan(0);
     expect(check.difference, JSON.stringify(check)).toBe(0);
   }

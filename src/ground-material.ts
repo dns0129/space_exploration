@@ -163,13 +163,18 @@ export const groundGrainColour = /* glsl */ `
       #if GROUND_KIND == 2
         // Sheared ice plates under intermittent powder snow. Two levels of
         // fractures expose colder, smoother blue ice below the white rind.
-        vec2 shear = vec2(rock.b,grit.b) * vec2(0.12,0.028);
-        vec4 slab = texture2D(fieldGrain, p * vec2(1.0/64.0,1.0/16.0) + shear);
-        float fissure = (1.0 - smoothstep(0.013,0.103,slab.a)) * smoothstep(0.18,0.54,rock.b);
+        // Skew both axes and warp broad patches with the existing snow
+        // grain so a grazing camera sees broken plates instead of stripes.
+        // Integer coefficients preserve both 2048 m anchor periods.
+        vec2 shear = vec2(rock.b,grit.b) * vec2(0.09,0.035);
+        vec4 slab = texture2D(fieldGrain, mat2(36.0,-9.0,11.0,41.0) * (p / 2048.0)
+          + shear + (land.b-0.5) * vec2(0.13,-0.16));
+        float fissure = (1.0 - smoothstep(0.012,0.078,slab.a)) * smoothstep(0.18,0.54,rock.b);
         float vein = (1.0 - smoothstep(0.012,0.094,rock.a)) * smoothstep(0.36,0.65,grit.b);
-        float clearIce = smoothstep(0.42,0.88,slab.b + (land.b-0.5) * 0.62);
+        float clearIce = smoothstep(0.42,0.88,mix(slab.b,rock.b,0.40)
+          + (land.b-0.5) * 0.67 + (grit.b-0.5)*0.21);
         vec3 snow = mix(bed,vec3(0.67,0.82,0.97),0.50);
-        bed = mix(snow,vec3(0.12,0.39,0.52),clearIce*0.67);
+        bed = mix(snow,vec3(0.12,0.39,0.52),clearIce*0.61);
         bed = mix(bed,vec3(0.035,0.18,0.25),clamp(fissure*0.9+vein*0.58,0.0,1.0));
         fieldGloss = 0.23 + clearIce*0.42;
         fieldSlope *= 0.6 + fissure;
