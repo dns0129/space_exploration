@@ -181,7 +181,10 @@ export const entryClouds = /* glsl */ `
     float d = b * b - c;
     if (d <= 0.0) return vec4(0.0);
     float t = altitude < layer ? -b + sqrt(d) : -b - sqrt(d);
-    if (t <= 0.0 || t > stopKm || t > 700.0 * cloudScale || (dot(up, ray) < 0.0 && altitude < layer)) return vec4(0.0);
+    if (t <= 0.0 || t > stopKm || t > 700.0 * cloudScale) return vec4(0.0);
+    // From inside the shell, a downward ray can see the far side until the
+    // actual limb enters the sightline. Horizontal is not the horizon.
+    if (b < 0.0 && altitude < layer && b * b > altitude * (2.0 * radius + altitude)) return vec4(0.0);
     vec3 point = up * radial + ray * t;
     vec3 p = point * (0.011 / cloudScale) + vec3(time * 0.0002, 0.0, time * 0.0005);
     float opacity;
@@ -197,9 +200,15 @@ export const entryClouds = /* glsl */ `
       float strand = smoothstep(0.43,0.86,veil * 0.68 + filament * 0.32);
       opacity = (0.08 + curl * 0.92) * strand * (polar ? 0.72 : cloudKind > 2.5 ? 0.47 : 0.12);
     } else {
-      float weather = entryNoise(p);
-      float strand = sin(dot(p, vec3(23.0, 1.6, 6.0)) + weather * 10.0) * 0.5 + 0.5;
-      opacity = smoothstep(0.54, 0.77, weather + coverage) * pow(strand, 5.0) * 0.22;
+      // Wind stretches a broken veil into soft strands. A repeating wave
+      // here traced concentric arcs across the denser skies of Venus.
+      float band = weatherNoise(p);
+      float curl = weatherNoise(p * 3.1 + vec3(4.9,0.71,11.8));
+      vec3 q = windShear(p,0.84) * 18.0 + vec3(2.2,-1.5,2.9) * curl;
+      float veil = weatherNoise(q);
+      float plume = weatherNoise(q * 3.5 + veil * 1.8);
+      float strand = smoothstep(0.44,0.86,veil * 0.63 + plume * 0.37);
+      opacity = smoothstep(0.39,0.8,band + coverage) * strand * 0.32;
     }
     float solarElevation = dot(normalize(point), sunDirection);
     float day = smoothstep(-0.13, 0.16, solarElevation);

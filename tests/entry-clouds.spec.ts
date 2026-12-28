@@ -89,6 +89,7 @@ test("俯视可见云层，云层前方的山壁遮住积云和卷云", async ({
       cloudColor: { value: new THREE.Color(0xffffff) }, lightTint: { value: new THREE.Color(0xffffff) },
       stellarEnergy: { value: 1 }, stellarVisibility: { value: 1 }, groundCloudSteps: { value: 4 },
       surfaceRange: { value: 0 }, testRay: { value: new THREE.Vector3() },
+      cirrusOnly: { value: false },
       boundaryAir: { value: new THREE.Vector4(0, 0, 0, 0) },
     };
     const material = new THREE.ShaderMaterial({
@@ -96,6 +97,7 @@ test("俯视可见云层，云层前方的山壁遮住积云和卷云", async ({
       vertexShader: "void main(){ gl_Position = vec4(position.xy,0.,1.); }",
       fragmentShader: `
         uniform float surfaceRange;
+        uniform bool cirrusOnly;
         uniform vec3 testRay;
         uniform int groundCloudSteps;
         #define CLOUD_STEPS groundCloudSteps
@@ -107,6 +109,8 @@ test("俯视可见云层，云层前方的山壁遮住积云和卷云", async ({
           float groundDistance = surfaceRange;
           vec3 outgoingLight = vec3(0.0);
           ${groundEntryClouds}
+          if (cirrusOnly) outgoingLight = vec3(scatterHighClouds(up, altitude, testRay, radius, sun, time,
+            cloudScale, cloudCoverage, cloudColor, stopKm).a);
           gl_FragColor = vec4(outgoingLight,1.0);
         }`,
     });
@@ -140,10 +144,26 @@ test("俯视可见云层，云层前方的山壁遮住积云和卷云", async ({
     const close = capture(0.03), middle = capture(1), horizon = capture(8), beyond = capture(50);
     uniforms.testRay.value.copy(up);
     const above = capture(8);
+    // At 17 km the geometric horizon sits below the local horizontal.
+    // Use a full lattice to remove weather holes from this visibility test.
+    uniforms.cirrusOnly.value = true;
+    volume.image.data.fill(255);
+    volume.needsUpdate = true;
+    uniforms.altitude.value = 17;
+    uniforms.testRay.value.set(1, -0.005, 0).normalize();
+    const cirrus = [];
+    for (const kind of [0, 1, 2, 3]) {
+      uniforms.cloudKind.value = kind;
+      cirrus.push({ blocked: capture(200), visible: capture(400) });
+    }
+    // On a smaller sphere even the far crossing is in range, behind rock.
+    uniforms.radius.value = 500;
+    uniforms.testRay.value.set(1, -0.4, 0).normalize();
+    const farSide = capture(700);
     const error = gl.getError();
     material.dispose(); mesh.geometry.dispose(); volume.dispose();
     renderer.dispose(); renderer.forceContextLoss();
-    return { values, error, close, middle, horizon, beyond, above };
+    return { values, error, close, middle, horizon, beyond, above, cirrus, farSide };
   });
   expect(result.error).toBe(0);
   expect(result.close).toBe(0);
@@ -151,6 +171,11 @@ test("俯视可见云层，云层前方的山壁遮住积云和卷云", async ({
   expect(result.horizon).toBeGreaterThan(result.middle);
   expect(result.beyond).toBe(result.horizon);
   expect(result.above).toBe(0);
+  for (const sample of result.cirrus) {
+    expect(sample.visible).toBeGreaterThan(10);
+    expect(sample.blocked).toBe(0);
+  }
+  expect(result.farSide).toBe(0);
   for (const sample of result.values) {
     expect(sample.visible).toBeGreaterThan(25);
     expect(sample.terrain).toBe(0);
