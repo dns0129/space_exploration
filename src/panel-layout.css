@@ -376,7 +376,8 @@
 .observatory .flight-marker.return-available { opacity: 1; }
 .observatory .flight-marker.return-available.offscreen i { background: #9ef1c9; }
 /* A separate backing stays outside the rotating arrow's clip path on snow and water. */
-#flight-ui[data-exploration="walking"] .flight-marker.offscreen::before {
+#flight-ui[data-exploration="walking"] .flight-marker.offscreen::before,
+.flight-marker.chase.offscreen::before {
   content: "";
   position: absolute;
   inset: -5px;
@@ -667,6 +668,12 @@
   .observatory .ui-workspace .flight-touch { --pad-key: 38px; }
 }
 @media (max-height: 620px) and (orientation: portrait) {
+  .observatory .flight-marker.chase span {
+    max-width: min(112px, 25vw);
+    font-size: clamp(11.5px, 3.6vw, 12px);
+    padding-inline: 4px;
+    letter-spacing: 0;
+  }
   /* A parked lander only responds to lift. Free the view while the takeoff
      button is available, keeping the pilot's own fold state for walking. */
   #flight-ui[data-landed="true"][data-exploration="ship"]

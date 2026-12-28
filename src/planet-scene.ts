@@ -86,6 +86,7 @@ export interface FlightStats {
 type FlightEnvironment = FlightStats["environment"];
 export interface FlightTrackingStats extends FlightTargetStats {
   target: BodyId;
+  chase: boolean;
   deceleration: number;
   aimX: number;
   aimY: number;
@@ -2608,6 +2609,7 @@ export class SolarScene {
     const tracking = projectFlightTarget(markerRelative, this.inStation ? this.stationInterior!.camera : this.camera);
     const aim = this.flightControls!.aim;
     this.flightTargetHandler?.({ ...tracking, target: ship.target, deceleration: ship.deceleration,
+      chase: ship.camera === "chase" && !this.walking && !this.aboardStarship && !ship.warping,
       aimX: aim.x, aimY: aim.y, steering: aim.active && !this.flightPaused,
       width: this.flightWidth, height: this.flightHeight });
     if (ship.landingPhase === previousPhase && this.flightMetrics > 0

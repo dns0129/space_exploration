@@ -79,6 +79,7 @@ export class FlightInterface {
   private aim!: HTMLElement;
   private deceleration!: HTMLElement;
   private lastTracking?: FlightTrackingStats;
+  private lastCaptionX?: number;
   private viewBounds?: FlightViewBounds;
   private trackedWalking = false;
   private shotReturn?: { state: FlightState; paused: boolean };
@@ -388,6 +389,7 @@ export class FlightInterface {
     this.warpPhase = "ready";
     this.trackedWalking = false;
     this.lastTracking = undefined;
+    this.lastCaptionX = undefined;
     this.markerName.textContent = target ? getBody(target).name : "导航目标";
     $("#flight-ui").dataset.mode = "flight";
     $("#flight-ui").dataset.exploration = "ship";
@@ -962,7 +964,8 @@ export class FlightInterface {
   private positionTarget(stats: FlightTrackingStats) {
     const { width, height } = stats;
     const position = fitFlightTarget(stats.targetX * width / 100, stats.targetY * height / 100, stats.inView,
-      this.viewBounds ?? { left: 0, top: 0, right: width, bottom: height }, stats);
+      this.viewBounds ?? { left: 0, top: 0, right: width, bottom: height }, stats, this.lastCaptionX);
+    this.lastCaptionX = stats.chase ? position.x + position.labelX : undefined;
     this.marker.style.transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%)`;
     this.markerName.style.transform = `translate3d(${position.labelX}px, ${position.labelY}px, 0) translate(-50%, -50%)`;
   }
@@ -971,7 +974,10 @@ export class FlightInterface {
     const previous = this.lastTracking;
     const resized = previous?.width !== stats.width || previous.height !== stats.height;
     const modeChanged = this.walking !== this.trackedWalking;
-    if (resized || previous.targetX !== stats.targetX || previous.targetY !== stats.targetY || previous.inView !== stats.inView) {
+    const chaseChanged = previous?.chase !== stats.chase;
+    if (resized || chaseChanged || previous?.target !== stats.target) this.lastCaptionX = undefined;
+    if (chaseChanged) this.marker.classList.toggle("chase", stats.chase);
+    if (resized || chaseChanged || previous.targetX !== stats.targetX || previous.targetY !== stats.targetY || previous.inView !== stats.inView) {
       this.positionTarget(stats);
     }
     if (previous?.angle !== stats.angle)

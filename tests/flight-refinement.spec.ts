@@ -36,6 +36,56 @@ test("竖屏与横屏的返舱文字留在操控区之外，锁定框保持真�
   }
 });
 
+test("短竖屏追尾视角让星名避开机翼，座舱和人物保留原始定位", () => {
+  for (const [width, height, top, bottom] of [
+    [320, 480, 201, 296], [320, 500, 98, 310], [375, 540, 201, 344], [390, 620, 98, 405],
+  ]) {
+    const view = { left: 0, right: width, top, bottom };
+    const half = Math.min(56, width / 8);
+    const failures = [];
+    for (let i = 0; i < 360; i += 3) {
+      const angle = i * Math.PI / 180;
+      const x = width * (.5 + .44 * Math.sin(angle)), y = height * (.5 - .36 * Math.cos(angle));
+      for (const inView of [false, true]) {
+        const p = fitFlightTarget(x, y, inView, view, { width, height, chase: true });
+        const cx = p.x + p.labelX, cy = p.y + p.labelY;
+        const gap = Math.max(Math.abs(p.labelX) - half, Math.abs(p.labelY) - 12);
+        if (cx - half < 0 || cx + half > width || cy - 12 < top || cy + 12 > bottom ||
+            gap <= (inView ? 32 : 14) || (inView && (p.x !== x || p.y !== y)) ||
+            (cy + 12 > .4 * height && cy - 12 < .7 * height && Math.abs(cx - width / 2) < half + .22 * width))
+          failures.push({ width, height, i, inView, p });
+      }
+    }
+    expect(failures.slice(0, 3)).toEqual([]);
+    const at = (dx: number, chase?: boolean) =>
+      fitFlightTarget(width / 2 + dx, height * .86, false, view, { width, height, chase });
+    expect(at(-1, true)).toEqual(at(1, true));
+    expect(at(0, false)).toEqual(at(0));
+  }
+});
+
+test("追尾视角轻微俯仰或摆动时星名不会在左右两侧反复跳动", () => {
+  const view = { left: 0, top: 201, right: 320, bottom: 296 };
+  const viewport = { width: 320, height: 480, chase: true };
+  for (const x of [64, 256]) {
+    const sameSide = x < 160 ? 44 : 276;
+    let last = sameSide;
+    const lane = (y: number) => {
+      const p = fitFlightTarget(x, y, true, view, viewport, last);
+      return last = p.x + p.labelX;
+    };
+    expect(lane(235)).toBe(sameSide);
+    for (const y of [236, 235, 237, 234, 233, 236, 231]) expect(lane(y)).toBe(320 - sameSide);
+    expect(lane(227)).toBe(sameSide);
+  }
+  let last = 44;
+  for (const x of [173, 172, 171, 169, 160, 152, 156, 161]) {
+    const p = fitFlightTarget(x, 400, false, view, viewport, last);
+    last = p.x + p.labelX;
+    expect(last).toBe(276);
+  }
+});
+
 async function launch(page: any) {
   await page.goto("/#planet=earth");
   await expect(page.locator("#canvas-host")).toHaveAttribute("data-ready", "true");
