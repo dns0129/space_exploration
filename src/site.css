@@ -54,6 +54,9 @@ svg {
   color: #080b10;
   padding: 12px;
 }
+.skip-link:not(:focus) {
+  clip-path: inset(50%);
+}
 .skip-link:focus {
   top: 12px;
 }
@@ -374,6 +377,7 @@ h1 span {
   margin-bottom: 18px;
 }
 h2 {
+  text-wrap: balance;
   font-size: 32px;
   line-height: 1.4;
   font-weight: 500;
@@ -386,6 +390,7 @@ h2 {
   line-height: 1.9;
   margin: 0;
 }
+#expedition-title span { white-space: nowrap; }
 .landing-gallery {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
