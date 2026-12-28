@@ -265,6 +265,7 @@ function setPhotoMode(active: boolean, restoreFocus = true) {
 async function savePhoto() {
   if (!state.photoMode || !scene || pendingPhoto) return;
   const request = { exitRequested: false };
+  const subject = starMap?.active ? starMap.target : state.body;
   pendingPhoto = request;
   try {
     const blob = await scene.capturePhoto();
@@ -272,7 +273,7 @@ async function savePhoto() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `VOYAGER-${state.body}-${Date.now()}.png`;
+    link.download = `VOYAGER-${subject}-${Date.now()}.png`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   } catch {
@@ -843,7 +844,9 @@ $("#mode-flight").addEventListener("click", async () => {
   }
 });
 $("#mode-observe").addEventListener("click", async () => {
-  if (!state.ready) return;
+  // While browsing, the atlas owns its target and camera. state.body still
+  // belongs to the last close-up or flight until a destination is chosen.
+  if (!state.ready || starMap?.active) return;
   if (flight.active && !await start(state.body, true)) return;
   cancelPlacement();
   if (state.ready) starMap?.open({ group: getSystemGroup(state.body), parent: getBody(state.body).parentId }, state.body);
