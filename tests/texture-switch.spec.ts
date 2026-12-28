@@ -201,6 +201,68 @@ test("米勒星旧低清图尚未返回时可完成高清选择", async ({ page 
   } finally { unblock(); }
 });
 
+test("迟到的航行高清图不覆盖暗渊星图，返航复用当前贴图并淘汰闲置贴图", async ({ page }) => {
+  await openScene(page, "high");
+  const releaseMiller = await holdResponse(page, "miller-4k.jpg");
+  const releaseMann = await holdResponse(page, "mann-4k.jpg");
+  try {
+    await page.evaluate(async () => {
+      const state = (window as any).textureTest;
+      const { scene, cache } = state;
+      const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+      const { prepareTerrainFields } = await import("/shared/terrain-fields.mjs");
+      await prepareTerrainFields(["miller"]);
+      scene.resizeObserver.disconnect();
+      scene.setLoadingView(true);
+      await scene.loadSpaceTextures();
+      const ship = scene.dynamics = new ShipDynamics();
+      ship.jump("miller");
+      scene.flying = true;
+      const model = scene.createFlightModel(ship.environment.body);
+      scene.streamFlightMap(model, 128, "miller");
+      scene.setDestination("mann");
+      state.pending = Promise.all(["miller", "mann"].map(id => cache.surfaceMaps.get(id + "-8k.jpg").loading));
+      scene.showStarMap({ group: "black-hole" }, document.createElement("div"), () => {});
+      cancelAnimationFrame(scene.frame);
+      scene.frame = 0;
+      await Promise.all(scene.starMap.activeNodes.map((node: any) => node.loading));
+      const init = scene.renderer.initTexture.bind(scene.renderer);
+      state.uploads = [];
+      scene.renderer.initTexture = (texture: any) => {
+        if (scene.starMap.active) state.uploads.push(texture.name);
+        return init(texture);
+      };
+    });
+    releaseMiller();
+    releaseMann();
+    const result = await page.evaluate(async () => {
+      const { scene, cache, pending, uploads, disposed } = (window as any).textureTest;
+      await pending;
+      const chartIntact = () => ["miller", "mann"].every(id => {
+        const atlas = cache.surface(cache.atlasMap(id).key);
+        const map = scene.models.get(id).mapUniforms;
+        return atlas?.name === "low/" + id + "-4k.jpg" && map.detailMap.value === atlas && map.mapReady.value === 1;
+      });
+      const afterArrival = chartIntact();
+      const full = cache.surface("miller-8k.jpg");
+      cache.surfaceMaps.get("mann-8k.jpg").used = performance.now() - 61_000;
+      scene.releaseSurfaceMaps();
+      const afterExpiry = chartIntact();
+      const retired = !cache.surface("mann-8k.jpg") && disposed.includes("mann-4k.jpg");
+      scene.hideStarMap();
+      scene.flying = true;
+      scene.setDestination("miller");
+      const model = scene.flightModelById.get("miller");
+      scene.streamFlightMap(model, 128, "miller");
+      scene.updateSurfaceMaps(1);
+      const upgraded = full?.name === "miller-4k.jpg" && model.mapUniforms.detailMap.value === full
+        && model.mapUniforms.mapReady.value === 1;
+      return { uploads, afterArrival, afterExpiry, retired, upgraded };
+    });
+    expect(result).toEqual({ uploads: [], afterArrival: true, afterExpiry: true, retired: true, upgraded: true });
+  } finally { releaseMiller(); releaseMann(); }
+});
+
 test("超清切换只加载当前画面的行星，星图不会重载旧航行目标", async ({ page }) => {
   await openScene(page, "ultra");
   const result = await page.evaluate(async () => {

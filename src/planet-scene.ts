@@ -774,6 +774,7 @@ export class SolarScene {
     this.earthObservationExpires = undefined;
     this.starMap ??= new StarMapScene(this.renderer, this.hdr, this.skyFrame, labels, this.galaxy,
       id => this.modelForStarMap(id), onSelect);
+    if (!this.starMap.active) this.frameLimiter.reset();
     this.controls.enabled = false;
     this.starMap.resize(this.flightWidth, this.flightHeight);
     this.starMap.show(selection);
@@ -907,8 +908,11 @@ export class SolarScene {
 
   private requestSurfaceMap(key: string, file: string, retry = false, foreground = false) {
     return this.textures.requestSurface(key, file, () => {
-      if (key.startsWith("atlas/")) {
-        this.flightFrameDirty = true;
+      // Atlas discs share the observation model's uniforms. A late flight
+      // image can stay in the cache, but must not replace the atlas binding
+      // or trigger a full-resolution upload while the chart is open.
+      if (this.starMap?.active || key.startsWith("atlas/")) {
+        if (!this.starMap?.active) this.flightFrameDirty = true;
         this.releaseSurfaceMaps();
         return;
       }
@@ -1305,6 +1309,9 @@ export class SolarScene {
   private applyRenderBudget() {
     this.renderer.setPixelRatio(this.starMap?.active
       ? Math.max(0.75 * this.graphics.renderScale, this.renderBudget.ratio) : this.renderBudget.ratio);
+    // A new drawing buffer needs a paint even on a paused map. With the
+    // same viewport, resize only invalidates the frame and keeps the pose.
+    if (this.starMap?.active) this.starMap.resize(this.flightWidth, this.flightHeight);
     this.flightFrameDirty = true;
     this.renderer.domElement.dataset.renderScale = this.renderer.getPixelRatio().toFixed(2);
     this.renderer.domElement.dataset.maxFps = String(this.graphics.maxFps);
@@ -1585,7 +1592,10 @@ export class SolarScene {
     if (this.destroyed || this.hidden) return;
     this.frame = requestAnimationFrame(this.animate);
     if (this.loadingView && !this.photoCapture) return;
-    if (!this.frameLimiter.accepts(time, this.graphics.maxFps, !!this.photoCapture || this.flightFrameDirty)) return;
+    // The atlas owns its dirty flag. A pending flight draw must survive
+    // atlas visits without bypassing the frame cap on every map tick.
+    const force = !!this.photoCapture || (!this.starMap?.active && this.flightFrameDirty);
+    if (!this.frameLimiter.accepts(time, this.graphics.maxFps, force)) return;
     const frameSeconds = this.lastTime ? Math.max(0, (time - this.lastTime) / 1000) : 0;
     const delta = Math.min(frameSeconds, 0.25);
     this.lastTime = time;
@@ -2165,13 +2175,17 @@ export class SolarScene {
     const id = model.body.id;
     const file = model.surfaceMap?.file;
     if (!file) return;
+    let texture: THREE.Texture | undefined;
     if (pixelRadius >= 96 || this.dynamics!.target === id || this.textures.surface(file)) {
-      this.touchSurfaceMap(id, localId);
-      return;
+      // A request that completed on the chart has no pending upload. Bind
+      // that cache hit on demand, preserving normal fades for live arrivals.
+      texture = this.touchSurfaceMap(id, localId)?.texture;
+      if (this.pendingSurfaceMaps.has(file)) return;
+    } else {
+      const atlas = this.textures.atlasMap(id);
+      if (!atlas) return;
+      texture = this.requestSurfaceMap(atlas.key, atlas.file).texture;
     }
-    const atlas = this.textures.atlasMap(id);
-    if (!atlas) return;
-    const texture = this.requestSurfaceMap(atlas.key, atlas.file).texture;
     if (texture && model.mapUniforms?.detailMap.value !== texture) {
       setSurfaceMap(model, texture, 1);
       this.mapFades.delete(model);

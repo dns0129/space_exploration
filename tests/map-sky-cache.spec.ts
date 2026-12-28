@@ -66,8 +66,25 @@ test("星图与航行共用星空缓存，行星仍在公转，俯视与换航�
       map.update(0.25);
       const overhead = read();
       differences.push(compare(overhead));
+      // Changing the render scale clears the drawing buffer even when the
+      // viewport is unchanged. A paused atlas should repaint exactly once.
+      for (let i = 0; i < 3; ++i) map.update(.1);
+      const pose = map.camera.matrixWorld.clone(), previousWidth = gl.drawingBufferWidth;
+      let paints = 0;
+      const render = map.skyFrame.render.bind(map.skyFrame);
+      map.skyFrame.render = (...args: unknown[]) => { paints++; return render(...args); };
+      map.update(.1);
+      const beforeScale = paints;
+      writeGraphics({ ...graphicsPreset("standard"), renderScale: .75 });
+      map.update(.1);
+      const scaled = read(), afterScale = paints;
+      map.update(.1);
+      const rescaled = {
+        paints: [beforeScale, afterScale, paints], increased: gl.drawingBufferWidth > previousWidth,
+        lit: scaled.some((v, i) => i % 4 !== 3 && v > 50), sameView: pose.equals(map.camera.matrixWorld),
+      };
       return {
-        shared: map.skyFrame === scene.skyFrame, warmDraws, steadyDraws, moved, differences,
+        shared: map.skyFrame === scene.skyFrame, warmDraws, steadyDraws, moved, differences, rescaled,
         switched: later.some((value, i) => value !== other[i]),
         turned: other.some((value, i) => value !== overhead[i]), gl: gl.getError(),
       };
@@ -76,5 +93,6 @@ test("星图与航行共用星空缓存，行星仍在公转，俯视与换航�
   expect(errors).toEqual([]);
   expect(result).toMatchObject({ shared: true, steadyDraws: 0, moved: true, turned: true, switched: true, gl: 0 });
   expect(result.warmDraws).toBeGreaterThan(0);
+  expect(result.rescaled).toEqual({ paints: [0, 1, 1], increased: true, lit: true, sameView: true });
   expect(Math.max(...result.differences)).toBeLessThanOrEqual(1);
 });
