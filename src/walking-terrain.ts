@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { WorldConfig } from '../shared/flight-state.mjs';
 import { METRES_PER_KILOMETRE, sampleSurface } from '../shared/spatial-frame.mjs';
-import { surfaceProfile } from '../shared/surface.mjs';
+import { surfaceProfile, unitTerrainSampler } from '../shared/surface.mjs';
 import { groundFallbackShade } from './ground-material.ts';
 import type { BodyId } from './solar-system';
 
@@ -15,7 +15,8 @@ export function terrainTopology() {
   let i = 0;
   for (let z = 0; z < cells; z++) for (let x = 0; x < cells; x++) {
     const a = z * (cells + 1) + x, b = a + 1, c = a + cells + 1, d = c + 1;
-    topology.set([a,b,c,b,d,c], i); i += 6;
+    topology[i++] = a; topology[i++] = b; topology[i++] = c;
+    topology[i++] = b; topology[i++] = d; topology[i++] = c;
   }
   return topology;
 }
@@ -41,17 +42,23 @@ export function buildWalkingTerrain(config: WorldConfig, bodyId: BodyId, radialM
   const local = new THREE.Vector3(), direction = new THREE.Vector3();
   const renderPositions = new Float32Array(vertices.length), renderRadials = new Float32Array(vertices.length), renderColors = new Float32Array(vertices.length);
   const ground = new THREE.Color(surfaceProfile(bodyId).ground), tint = new THREE.Color('#70834f'), color = new THREE.Color();
-  const coordinates: [number,number,number] = [0,0,0];
+  const baseRadius = body.radius * config.unitsKm * METRES_PER_KILOMETRE;
+  const heightKm = unitTerrainSampler(bodyId);
   const origin = new THREE.Vector3().fromArray(originRadialM);
   for (let z = 0; z <= cells; z++) for (let x = 0; x <= cells; x++) {
     point.copy(center).addScaledVector(right, x * PATCH_SPACING_M - PATCH_HALF_EXTENT_M)
       .addScaledVector(forward, z * PATCH_SPACING_M - PATCH_HALF_EXTENT_M);
-    const sample = sampleSurface(config, body, point.toArray(coordinates));
+    // Match sampleSurface and terrainHeightKm, including the second
+    // normalization at the polar caps. Bind the field once per patch.
+    point.multiplyScalar(1 / Math.hypot(point.x, point.y, point.z));
+    const norm = Math.hypot(point.x, point.y, point.z);
+    const height = heightKm(point.x / norm, point.y / norm, point.z / norm);
+    const radius = baseRadius + height * METRES_PER_KILOMETRE;
     const offset = (z * (cells + 1) + x) * 3;
-    point.fromArray(sample.surfaceRadialM);
+    point.multiplyScalar(radius);
     local.copy(point).sub(center).toArray(renderPositions, offset);
     direction.copy(point).normalize().toArray(renderRadials, offset);
-    color.copy(ground).multiplyScalar(groundFallbackShade(sample.heightM / METRES_PER_KILOMETRE));
+    color.copy(ground).multiplyScalar(groundFallbackShade((radius - baseRadius) / METRES_PER_KILOMETRE));
     if (bodyId === 'earth') color.lerp(tint,.16);
     color.toArray(renderColors,offset);
     point.sub(origin).toArray(vertices,offset);
