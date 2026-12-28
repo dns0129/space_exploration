@@ -4,11 +4,17 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 const root = new URL("https://dns0129.github.io/space_exploration/");
 const expected = process.env.GITHUB_SHA;
 assert.match(expected ?? "", /^[a-f0-9]{40}$/, "An exact target commit is required");
-const evidence = { expectedRevision: expected, checkedAt: null, requests: [], version: null, download: null };
+const evidence = { expectedRevision: expected, checkedAt: null, requests: [], failures: [], version: null, download: null };
+// Leave the end of the Actions job free to upload the report, even on a slow CDN.
+const deadline = AbortSignal.timeout(8 * 60_000);
+let attempt = 0;
 async function request(path, options = {}) {
   const url = new URL(path, root);
   url.searchParams.set("verify", expected);
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30000), ...options });
+  // A version, its HTML, and the archives can propagate at different times.
+  // A stale response cached by an edge must not poison every subsequent check.
+  url.searchParams.set("attempt", String(attempt));
+  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.any([deadline, AbortSignal.timeout(30000)]), ...options });
   evidence.requests.push({ url: url.href, method: options.method ?? "GET", status: response.status });
   return response;
 }
@@ -52,17 +58,8 @@ async function verifyDownload(download, filename = "voyager-warp.zip") {
   assert.deepEqual([...signature], [0x50, 0x4b, 0x03, 0x04], "Public offline download must contain a real ZIP header");
   evidence[filename === "voyager-warp.zip" ? "download" : "directoryDownload"] = { ...download, rangeStatus: response.status, signature: "504b0304" };
 }
-await mkdir("test-results/public", { recursive: true });
-try {
-  for (let attempt = 0; attempt < 16; attempt++) {
-    try {
-      evidence.version = await get("version.json", true);
-      if (evidence.version.revision === expected) break;
-    } catch (error) {
-      console.log(`Public version check ${attempt + 1}: ${error.message}`);
-    }
-    if (attempt < 15) await new Promise(resolve => setTimeout(resolve, 15000));
-  }
+async function verifyRevision() {
+  evidence.version = await get("version.json", true);
   assert.equal(evidence.version?.revision, expected, "Public version.json must match the deployed commit");
   const home = await get("");
   const game = await get("game.html");
@@ -94,7 +91,23 @@ try {
   }
   await verifyDownload(evidence.version.download);
   await verifyDownload(evidence.version.directoryDownload, "voyager-directory.zip");
-  evidence.checkedAt = new Date().toISOString();
+}
+
+await mkdir("test-results/public", { recursive: true });
+try {
+  for (attempt = 1; ; attempt++) {
+    Object.assign(evidence, { version: null, download: null, directoryDownload: null, tidalImages: [] });
+    try {
+      await verifyRevision();
+      evidence.checkedAt = new Date().toISOString();
+      break;
+    } catch (error) {
+      evidence.failures.push({ attempt, revision: evidence.version?.revision, message: error.message });
+      console.log(`Public deployment check ${attempt}: ${error.message}`);
+      if (attempt >= 16 || deadline.aborted) throw error;
+      await new Promise(resolve => setTimeout(resolve, 15000));
+    }
+  }
   console.log(`PASS public home/game/assets/download HTTP 200; ZIP size and signature match; version.json revision ${expected}`);
 } finally {
   await writeFile("test-results/public/deployment.json", JSON.stringify(evidence, null, 2) + "\n");
