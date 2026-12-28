@@ -1,5 +1,5 @@
-import { getTerrainHeightField, terrainDefinitions } from "./terrain-fields.mjs";
-import { getEchoTerrainHeightField, echoTerrainDefinitions } from "./echo-terrain.mjs";
+import { getTerrainHeightField, registerTerrainHeightField as registerRasterField, terrainDefinitions } from "./terrain-fields.mjs";
+import { getEchoTerrainHeightField, registerEchoTerrainHeightField, echoTerrainDefinitions } from "./echo-terrain.mjs";
 import { glacialSlope, desertSlope, tidalTerrainGLSL } from "./tidal-relief.mjs";
 
 // Gameplay profiles: density and inferred rocky relief are illustrative. Earth
@@ -124,6 +124,13 @@ function fineRelief(x, y, z, seed) {
 }
 export const TERRAIN_VERSION = 2;
 export const terrainHeightField = id => getEchoTerrainHeightField(id) ?? getTerrainHeightField(id);
+
+/** Seed the same cache used by landing and walking before the worker's first sample. */
+export function registerTerrainHeightField(id, field) {
+  if (field.id !== id) throw new Error(`Terrain field for ${field.id} does not match ${id}`);
+  if (echoTerrainDefinitions[id]) registerEchoTerrainHeightField(field);
+  else registerRasterField(id, field);
+}
 
 /** Map a fixed world radial into the photographic frame used during flight. */
 export function terrainMapUv(id, normal) {

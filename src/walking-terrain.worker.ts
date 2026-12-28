@@ -1,6 +1,5 @@
-import { buildWalkingTerrain } from './walking-terrain';
-import { registerTerrainHeightField } from '../shared/terrain-fields.mjs';
-import type { TerrainHeightField } from '../shared/surface.mjs';
+import { buildWalkingTerrain } from './walking-terrain.ts';
+import { registerTerrainHeightField, type TerrainHeightField } from '../shared/surface.mjs';
 import type { WorldConfig } from '../shared/flight-state.mjs';
 import type { BodyId } from './solar-system';
 

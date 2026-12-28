@@ -10,7 +10,7 @@ export interface TerrainHeightField {
   width: number;
   height: number;
   data: Uint8Array;
-  /** 255=water, 0=land; present for Earth's GEBCO/Blue Marble classification. */
+  /** 255=water, 0=land on Earth and Echo Thalassa. */
   waterMask?: Uint8Array;
   heightOffsetKm: number;
   heightScaleKm: number;
@@ -22,6 +22,7 @@ export interface TerrainHeightField {
   craters?: { id: string; uv: [number, number]; angularRadius: number }[];
 }
 export function terrainHeightField(id: BodyId): TerrainHeightField | undefined;
+export function registerTerrainHeightField(id: BodyId, field: TerrainHeightField): void;
 export function terrainMapUv(id: BodyId, worldNormal: number[]): [number, number];
 export function terrainMapNormal(id: BodyId, uv: number[]): [number, number, number];
 export function sampleTerrainField(field: TerrainHeightField, uv: number[]): number;

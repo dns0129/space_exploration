@@ -36,6 +36,10 @@ function geology(id, x, y, z) {
   const terraces = Math.floor(plateau * 10) / 10;
   return clamp(.08 + terraces * .62 + ridge ** 3 * .23 - Math.exp(-fracture * fracture * 65) * .18);
 }
+export function registerEchoTerrainHeightField(field) {
+  fields.set(field.id, Object.freeze(field));
+  return field;
+}
 export function getEchoTerrainHeightField(id) {
   const definition = echoTerrainDefinitions[id];
   if (!definition) return undefined;
@@ -64,7 +68,5 @@ export function getEchoTerrainHeightField(id) {
     }
   }
   const waterMask = id === "echo-thalassa" ? Uint8Array.from(data, value => value <= 4 ? 255 : 0) : undefined;
-  const field = Object.freeze({ ...definition, width, height, data, ...(waterMask ? { waterMask } : {}) });
-  fields.set(id, field);
-  return field;
+  return registerEchoTerrainHeightField({ ...definition, width, height, data, ...(waterMask ? { waterMask } : {}) });
 }

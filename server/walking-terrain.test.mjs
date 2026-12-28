@@ -3,9 +3,46 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import { world } from "../shared/flight-state.mjs";
 import { METRES_PER_KILOMETRE, sampleSurface } from "../shared/spatial-frame.mjs";
-import { surfaceProfile } from "../shared/surface.mjs";
+import { registerTerrainHeightField, surfaceProfile, terrainHeightField } from "../shared/surface.mjs";
 import { groundFallbackShade } from "../src/ground-material.ts";
 import { PATCH_HALF_EXTENT_M, PATCH_SPACING_M, buildWalkingTerrain, terrainTopology } from "../src/walking-terrain.ts";
+
+test("walking worker reuses the received Echo and raster fields and reproduces the landing mesh", async t => {
+  // Run the actual worker handler in Node so we can also check the identity
+  // of the registered postMessage clone, even for deterministic geology.
+  const previous = globalThis.self;
+  const worker = { postMessage(message) { this.reply = message; } };
+  globalThis.self = worker;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.self;
+    else globalThis.self = previous;
+  });
+  await import("../src/walking-terrain.worker.ts");
+  let id = 0;
+  const send = message => {
+    worker.onmessage({ data: { ...message, id: ++id } });
+    assert.equal(worker.reply.id, id);
+    assert.equal(worker.reply.error, undefined);
+    return worker.reply;
+  };
+
+  for (const bodyId of ["echo-thalassa", "cinder", "mann"]) {
+    const body = world.bodies.find(b => b.id === bodyId);
+    const original = terrainHeightField(bodyId);
+    t.after(() => registerTerrainHeightField(bodyId, original));
+    const radialM = sampleSurface(world, body, [.04, .25, -.8]).surfaceRadialM;
+    const originRadialM = new THREE.Vector3(...radialM).add(new THREE.Vector3(18, -5, 2)).toArray();
+    const expected = buildWalkingTerrain(world, bodyId, radialM, originRadialM);
+    const field = structuredClone(original);
+    assert(send({ type: "init", config: world, bodyId, field }).ready);
+    assert(terrainHeightField(bodyId) === field, `${bodyId} must reuse the supplied field`);
+    assert(Object.isFrozen(field));
+    const { result } = send({ type: "build", radialM, originRadialM });
+    assert.deepEqual(result, expected, `${bodyId} worker and synchronous meshes must match`);
+    assert.deepEqual(field, original, `${bodyId} heights and water classification stay intact`);
+  }
+  assert.throws(() => registerTerrainHeightField("cinder", terrainHeightField("echo-thalassa")), /does not match/);
+});
 
 test("walking patches agree with the landing sampler at poles, seams and shifted origins", () => {
   const side = 1 + Math.round(2 * PATCH_HALF_EXTENT_M / PATCH_SPACING_M);
