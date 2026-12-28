@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { ShipDynamics } from "./ship-dynamics";
 import type { BodyId } from "./solar-system";
 import type { WalkingDynamics } from "./walking-dynamics";
-import { atmosphereCloudProfile, atmosphereScattering, atmosphereStrength, tidalEntry } from "./atmosphere";
+import { atmosphereCloudProfile, atmosphereScattering, atmosphereStrength, groundAir, tidalEntry } from "./atmosphere";
 import { entryClouds, groundEntryClouds } from "./entry-clouds";
 import { weatherShader, weatherVolume } from "./weather-volume";
 import { unitTerrainSampler } from "../shared/surface.mjs";
@@ -115,6 +115,7 @@ export class SurfaceScene {
   private readonly terrainUniforms = {
     ...this.tracks.uniforms,
     groundCloudSteps: { value: 8 },
+    groundAtmosphereSteps: { value: 12 },
     fieldOffset: { value: new THREE.Vector2() },
     fieldRegionOffset: { value: new THREE.Vector2() },
     fieldEast: { value: new THREE.Vector3() },
@@ -174,7 +175,11 @@ export class SurfaceScene {
         // Leave a margin at the limb for the globe's polygonal silhouette.
         float horizonDip = sqrt(max(altitude * (2.0 * radius + altitude), 0.0)) / (radius + altitude);
         if (terrainClouds > 0.5 && dot(ray,up) < -horizonDip - 0.01) discard;
-        vec4 atmosphere = scatterAtmosphere(up, altitude, ray, radius, height, sun, color, strength);
+        // At grazing angles the last row of triangles can fall just below the
+        // reference sphere. Use full extinction there, as on the terrain ray.
+        float preserveAlbedo = terrainClouds > 0.5 && cloudKind < 0.5 ? 0.0 : 1.0;
+        vec4 atmosphere = scatterAirSegment(up, altitude, ray, radius, height,
+          sun, color, strength, 1.0e12, preserveAlbedo);
         atmosphere.rgb *= lightTint * stellarEnergy * stellarVisibility;
         // An extended disk is a much less concentrated emitter than a sun.
         // Temper forward scattering in its direction, leaving a clear view
@@ -247,6 +252,7 @@ export class SurfaceScene {
     }
     if (!this.light.shadow.map) this.invalidateLanderShadow();
     this.terrainUniforms.groundCloudSteps.value = quality.cloudSteps;
+    this.terrainUniforms.groundAtmosphereSteps.value = quality.atmosphereSteps;
     this.terrainUniforms.fieldReflections.value = quality.reflectionLevel;
     const defines = this.skyMaterial.defines;
     if (defines.ATMOSPHERE_STEPS !== quality.atmosphereSteps || defines.CLOUD_STEPS !== quality.cloudSteps) {
@@ -337,7 +343,8 @@ export class SurfaceScene {
     uniforms.altitude.value = cameraAltitudeKm;
     uniforms.cloudKind.value = groundMaterialKind(env.body.id);
     const terrain = local ? uniforms.cloudKind.value : 0;
-    uniforms.terrainClouds.value = Number(terrain > 0);
+    const weather = atmosphereCloudProfile(env.body.id, env.body.atmosphereKm ?? 0);
+    uniforms.terrainClouds.value = Number(local && env.profile.solid && weather.opacity > 0);
     const mist = uniforms.boundaryAir.value;
     if (terrain && env.groundAltitudeKm < 2) {
       const tint = uniforms.color.value;
@@ -352,7 +359,6 @@ export class SurfaceScene {
     uniforms.strength.value = env.body.atmosphereKm ? atmosphereStrength(env.body.id) : 0;
     uniforms.aspect.value = camera.aspect;
     uniforms.fov.value = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const weather = atmosphereCloudProfile(env.body.id, env.body.atmosphereKm ?? 0);
     uniforms.cloudVolume.value = weather.opacity * (1 - THREE.MathUtils.smoothstep(cameraAltitudeKm, 18 * weather.scale, 36 * weather.scale));
     uniforms.cloudScale.value = weather.scale;
     uniforms.cloudCoverage.value = weather.coverage;
@@ -503,7 +509,7 @@ export class SurfaceScene {
     this.terrainUniforms.groundMapReady.value = Number(this.horizonMapBodyId === env.body.id && !!this.terrainUniforms.groundHorizonMap.value);
     this.terrainUniforms.groundCloudMapReady.value = Number(this.horizonMapBodyId === env.body.id && !!this.terrainUniforms.groundHorizonCloudMap.value);
     this.terrainUniforms.groundMapBlend.value = groundMapBlend;
-    this.terrainUniforms.groundCloudMapBlend.value = THREE.MathUtils.smoothstep(env.altitudeKm, 18, 36);
+    this.terrainUniforms.groundCloudMapBlend.value = THREE.MathUtils.smoothstep(this.cloudUniforms.altitude.value, 18, 36);
     if (tidal) this.terrainUniforms.groundCloudMapBlend.value =
       THREE.MathUtils.smoothstep(this.cloudUniforms.altitude.value, 16 * this.cloudUniforms.cloudScale.value,
         36 * this.cloudUniforms.cloudScale.value);
@@ -619,13 +625,20 @@ export class SurfaceScene {
     if (retained) return;
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, transparent: true });
     const kind = groundMaterialKind(env.body.id);
+    const localClouds = env.profile.solid && atmosphereCloudProfile(env.body.id, env.body.atmosphereKm ?? 0).opacity > 0;
+    const airAtHorizon = localClouds && !kind;
     const echoMoon = env.body.id === "echo-thalassa" || env.body.id === "cinder";
-    material.customProgramCacheKey = () => (echoMoon ? "echo-globe" : `surface-globe-${kind}`) + "-bounded-shadow-v1";
+    material.customProgramCacheKey = () => (echoMoon ? "echo-globe" : `surface-globe-${kind}-${localClouds}`) + "-bounded-shadow-v1";
     if (echoMoon) this.echoTerrain = echoTerrainTexture(env.body.id);
     material.onBeforeCompile = shader => {
       this.groundShadow.patch(shader);
       Object.assign(shader.uniforms, this.terrainUniforms);
-      if (kind) Object.assign(shader.uniforms, this.cloudUniforms);
+      if (localClouds) Object.assign(shader.uniforms, this.cloudUniforms);
+      if (airAtHorizon) {
+        shader.uniforms.airTint = this.skyMaterial.uniforms.color;
+        shader.uniforms.airHeight = this.skyMaterial.uniforms.height;
+        shader.uniforms.airStrength = this.skyMaterial.uniforms.strength;
+      }
       if (echoMoon) {
         shader.uniforms.echoTerrain = { value: this.echoTerrain };
         shader.uniforms.oceanMoon = { value: env.body.id === "echo-thalassa" ? 1 : 0 };
@@ -641,12 +654,18 @@ export class SurfaceScene {
         uniform mat3 groundMapRotation, groundCloudRotation;
         uniform float groundAtmosphere, groundMapReady, groundCloudMapReady, groundMapBlend, groundCloudMapBlend;
         ${groundGrainUniforms}
-        ${kind ? `
+        ${localClouds ? `
           uniform int groundCloudSteps;
           #define CLOUD_STEPS groundCloudSteps
           ${stellarShader}
           ${weatherShader}
           ${entryClouds}` : ""}
+        ${airAtHorizon ? `
+          uniform vec3 airTint;
+          uniform float airHeight, airStrength;
+          uniform int groundAtmosphereSteps;
+          #define ATMOSPHERE_STEPS groundAtmosphereSteps
+          ${atmosphereScattering}` : ""}
         ${echoMoon ? `uniform sampler2D echoTerrain; uniform float oceanMoon; ${echoSurfaceColor}` : ""}
         ${groundMapSampling}`)
         .replace("#include <color_fragment>", `#include <color_fragment>
@@ -687,7 +706,8 @@ export class SurfaceScene {
           #endif
         `)
         .replace("#include <opaque_fragment>", `${groundAerialLight}
-          ${kind ? groundEntryClouds : ""}
+          ${airAtHorizon ? groundAir : ""}
+          ${localClouds ? groundEntryClouds : ""}
           #include <opaque_fragment>`);
     };
     this.horizon = new THREE.Mesh(geometry, material);

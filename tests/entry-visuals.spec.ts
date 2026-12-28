@@ -23,6 +23,35 @@ function skyPixels(image: PNG, region = { top: 0.16, bottom: 0.42 }) {
     contrast: Math.sqrt(Math.max(0, luminanceSquared / samples - (luminance / samples) ** 2)) };
 }
 
+// A level lens at 10.6 km sees the limb just below the centre of the frame.
+// Look for a horizontal seam there and for cloud detail over the ocean below.
+// The spread within each row excludes the vertical gradient of the ocean.
+function oceanClouds(image: PNG) {
+  const { width, height, data } = image;
+  const margin = Math.floor(width / 6), n = width - 2 * margin;
+  const gap = Math.max(1, Math.round(height * 0.015));
+  const means: number[] = [];
+  let jump = 0, variation = 0, rows = 0;
+  for (let y = Math.floor(0.51 * height); y < 0.85 * height; y++) {
+    let sum = 0, squares = 0;
+    for (let x = margin; x < width - margin; x++) {
+      const i = (y * width + x) * 4;
+      const light = data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722;
+      sum += light;
+      squares += light * light;
+    }
+    const mean = sum / n;
+    if (means.length >= gap && y < 0.64 * height)
+      jump = Math.max(jump, Math.abs(mean - means[means.length - gap]));
+    means.push(mean);
+    if (y >= 0.60 * height) {
+      variation += Math.sqrt(Math.max(0, squares / n - mean * mean));
+      rows++;
+    }
+  }
+  return { jump, variation: variation / rows };
+}
+
 test("低空天空与不同星球云系实际出现，穿云连续、晨昏暖色、夜面和月球保持暗空", async ({ page }, info) => {
   test.setTimeout(420000);
   const errors: string[] = [];
@@ -81,6 +110,11 @@ test("低空天空与不同星球云系实际出现，穿云连续、晨昏暖�
     // the zenith misses those clouds; the 90% limit still stays above the horizon.
     // Horizontal entry comparisons retain their original region unchanged.
     results.set(name, skyPixels(image, view === "horizon" ? undefined : { top: 0.16, bottom: 0.9 }));
+    if (name === "within-clouds") {
+      const ocean = oceanClouds(image);
+      expect(ocean.jump, "海天交界不能突然切成深色海面").toBeLessThan(65);
+      expect(ocean.variation, "近处海面上方能看到延续的云纹").toBeGreaterThan(6);
+    }
     await page.screenshot({ path: info.outputPath(`entry-${name}.png`) });
   }
   const within = results.get("within-clouds")!;

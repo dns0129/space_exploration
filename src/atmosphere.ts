@@ -29,8 +29,12 @@ export const atmosphereScattering = /* glsl */ `
   #ifndef ATMOSPHERE_STEPS
     #define ATMOSPHERE_STEPS 12
   #endif
-  vec4 scatterAtmosphere(vec3 up, float altitude, vec3 ray, float radius,
-      float height, vec3 sunDirection, vec3 tint, float strength) {
+  // An opaque ridge can end the ray before it reaches the reference sphere.
+  // The orbital shell also attenuates photographed terrain, where preserving
+  // some albedo contrast matters more than it does at the local horizon.
+  vec4 scatterAirSegment(vec3 up, float altitude, vec3 ray, float radius,
+      float height, vec3 sunDirection, vec3 tint, float strength,
+      float stopDistance, float preserveAlbedo) {
     if (strength <= 0.0) return vec4(0.0);
     float radial = radius + altitude;
     float b = radial * dot(up, ray);
@@ -39,7 +43,7 @@ export const atmosphereScattering = /* glsl */ `
     if (discriminant <= 0.0) return vec4(0.0);
     float root = sqrt(discriminant);
     float entry = max(0.0, -b - root);
-    float exitPoint = -b + root;
+    float exitPoint = min(-b + root, stopDistance);
     float groundC = altitude * (2.0 * radius + altitude);
     float groundD = b * b - groundC;
     float groundRay = 0.0, groundCosine = 1.0;
@@ -107,7 +111,32 @@ export const atmosphereScattering = /* glsl */ `
     // nadir. Scaling the effective alpha attenuates both haze and extinction,
     // preserving photographic terrain/cloud contrast beneath the optical sky.
     float groundHaze = 0.05 + 0.42 * pow(1.0 - groundCosine, 3.0);
-    opacity = mix(opacity, min(opacity, groundHaze), groundRay);
+    opacity = mix(opacity, min(opacity, groundHaze), groundRay * preserveAlbedo);
     return vec4(color, opacity);
+  }
+  vec4 scatterAtmosphere(vec3 up, float altitude, vec3 ray, float radius,
+      float height, vec3 sunDirection, vec3 tint, float strength) {
+    return scatterAirSegment(up, altitude, ray, radius, height, sunDirection, tint, strength, 1.0e12, 1.0);
+  }
+`;
+
+/** The sky and the last visible strip of terrain share the same optical path.
+ * Keep a clear view of nearby rocks and narrow the band seen from orbit. */
+export const groundAir = /* glsl */ `
+  if (groundDistance > 2000.0) {
+    float stopKm = groundDistance * 0.001;
+    vec3 viewRay = (groundPosition - groundCamera) / groundDistance;
+    float incidence = abs(dot(viewRay, normalize(groundRadial)));
+    float width = mix(0.46, 0.18, smoothstep(0.10, 0.36, altitude / airHeight));
+    float weight = smoothstep(2.0, 16.0, stopKm) * (1.0 - smoothstep(0.012, width, incidence));
+    if (weight > 0.001) {
+      vec4 airPath = scatterAirSegment(up, altitude, viewRay, radius, airHeight, sun,
+        airTint, airStrength, stopKm, 0.0);
+      airPath.rgb *= lightTint * stellarEnergy * stellarVisibility;
+      if (dot(secondaryIrradiance, secondaryIrradiance) > 0.00001)
+        airPath.rgb += scatterAirSegment(up, altitude, viewRay, radius, airHeight,
+          secondarySunDirection, airTint, airStrength, stopKm, 0.0).rgb * secondaryIrradiance;
+      outgoingLight = mix(outgoingLight, airPath.rgb, airPath.a * weight);
+    }
   }
 `;

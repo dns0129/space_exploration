@@ -250,7 +250,7 @@ export const entryClouds = /* glsl */ `
   }
 `;
 
-/** Runs in the material before tone mapping, only on tidal worlds. */
+/** Runs before tone mapping on solid worlds with local weather. */
 export const groundEntryClouds = /* glsl */ `
   // A short camera-to-rock segment cannot reach the cloud base. Skip it
   // entirely, including the local contact patch when walking in a valley.

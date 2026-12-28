@@ -9,7 +9,8 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
   const camera = new THREE.PerspectiveCamera(), sun = new THREE.PointLight();
   const sky = scene.sky.material as THREE.ShaderMaterial;
   try {
-    for (const id of ["miller", "mann", "edmunds", "earth"] as const) {
+    const kinds = { miller: 1, mann: 2, edmunds: 3, earth: 0, venus: 0, titan: 0, "proxima-b": 0, "proxima-c": 0, moon: 0 };
+    for (const id of Object.keys(kinds) as (keyof typeof kinds)[]) {
       const up = new THREE.Vector3(0, id === "mann" ? -1 : 1, 0);
       expect(ship.placeOnSurface(id, up.toArray())).toBeNull();
       const altitude = id === "edmunds" ? 20 : id === "mann" ? 14 : 12;
@@ -21,16 +22,23 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
       const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as Parameters<THREE.Material["onBeforeCompile"]>[0];
       mesh.material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
       expect(sky.uniforms.altitude.value).toBeCloseTo(altitude, 5);
-      expect(sky.uniforms.cloudKind.value).toBe({ miller: 1, mann: 2, edmunds: 3, earth: 0 }[id]);
-      if (id === "earth") {
+      expect(sky.uniforms.cloudKind.value).toBe(kinds[id]);
+      if (id === "moon") {
         expect(sky.uniforms.terrainClouds.value).toBe(0);
         expect(shader.fragmentShader).not.toContain("scatterViewClouds");
+        expect(shader.fragmentShader).not.toContain("scatterAirSegment");
         continue;
       }
       expect(sky.uniforms.terrainClouds.value).toBe(1);
       expect(sky.uniforms.cloudVolume.value).toBeGreaterThan(0);
       expect(shader.uniforms.groundCloudMapBlend.value).toBe(0);
       expect(shader.fragmentShader).toContain("scatterViewClouds(rayToSurface, stopKm)");
+      if (!kinds[id]) {
+        expect(shader.fragmentShader).toContain("scatterAirSegment");
+        expect(shader.uniforms.airHeight).toBe(sky.uniforms.height);
+        expect(shader.uniforms.airStrength).toBe(sky.uniforms.strength);
+        expect(shader.uniforms.airTint).toBe(sky.uniforms.color);
+      }
       for (const key of ["up", "altitude", "radius", "cloudVolume", "cloudScale", "cloudCoverage",
         "cloudKind", "cloudColor", "time", "sun", "atmosphericField", "stellarVisibility", "boundaryAir"])
         expect(shader.uniforms[key]).toBe(sky.uniforms[key]);
@@ -38,14 +46,23 @@ test("俯视云层与天空共享相机、天气、采样档位，离开地表�
         const quality = lightingQuality(preset);
         scene.configureLighting(quality);
         expect(shader.uniforms.groundCloudSteps.value).toBe(quality.cloudSteps);
+        if (!kinds[id]) expect(shader.uniforms.groundAtmosphereSteps.value).toBe(quality.atmosphereSteps);
         expect(shader.uniforms.fieldReflections.value).toBe(quality.reflectionLevel);
         expect(sky.defines.CLOUD_STEPS).toBe(quality.cloudSteps);
       }
       scene.configureLighting({ ...lightingQuality("high"), reflectionLevel: 0 });
       expect(shader.uniforms.fieldReflections.value).toBe(0);
+      if (id === "earth") {
+        // Deliberately offset the lens from the landed craft. Both maps must
+        // fade according to this lens altitude as the camera crosses 27 km.
+        camera.position.addScaledVector(up, (27 - altitude) * 1000);
+        scene.update(ship, camera, sun);
+        expect(sky.uniforms.cloudVolume.value).toBeCloseTo(0.5, 5);
+        expect(shader.uniforms.groundCloudMapBlend.value).toBeCloseTo(0.5, 5);
+      }
       scene.updateSky(ship, camera, sun, ship.environment, false);
       expect(sky.uniforms.terrainClouds.value).toBe(0);
-      expect(sky.uniforms.cloudKind.value).toBe({ miller: 1, mann: 2, edmunds: 3 }[id]);
+      expect(sky.uniforms.cloudKind.value).toBe(kinds[id]);
     }
   } finally {
     scene.dispose();
