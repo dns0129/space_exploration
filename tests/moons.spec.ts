@@ -87,8 +87,27 @@ test("近地太空档推进和减速脉冲可见，暂停时键盘不会启动�
   await page.keyboard.down("w");
   await expect.poll(async () => Number((await page.locator("#flight-speed").innerText()).replaceAll(",", ""))).toBeGreaterThan(100);
   await page.keyboard.up("w");
+  // Observe the in-game pulse before sending Space. A slow trip through
+  // the driver can otherwise miss all of its bright frames. Freezing via
+  // the actual pause button also keeps the light in the captured frame.
+  const pulse = page.locator("#flight-deceleration");
+  await pulse.evaluate(element => {
+    const observer = new MutationObserver(() => {
+      if (Number(getComputedStyle(element).opacity) <= 0.2 || !element.getClientRects().length) return;
+      observer.disconnect();
+      document.querySelector<HTMLButtonElement>("#flight-pause")!.click();
+    });
+    observer.observe(element, { attributes: true, attributeFilter: ["style"] });
+  });
   await page.keyboard.down("Space");
-  await expect.poll(async () => Number(await page.locator("#flight-deceleration").evaluate(el => (el as HTMLElement).style.opacity))).toBeGreaterThan(0.2);
-  await page.screenshot({ path: info.outputPath("deceleration-pulse.png") });
-  await page.keyboard.up("Space");
+  try {
+    await expect(page.locator("#flight-pause")).toHaveAttribute("aria-pressed", "true");
+    await expect(pulse).toBeVisible();
+    expect(await pulse.evaluate(element => Number(getComputedStyle(element).opacity))).toBeGreaterThan(0.2);
+    await page.screenshot({ path: info.outputPath("deceleration-pulse.png") });
+  } finally { await page.keyboard.up("Space"); }
+  await page.locator("#flight-pause").click();
+  await page.keyboard.down("Space");
+  try { await expect(page.locator("#flight-speed")).toHaveText("0"); }
+  finally { await page.keyboard.up("Space"); }
 });
