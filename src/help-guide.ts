@@ -13,7 +13,7 @@ export function helpGuide(closeIcon: string) {
         <details name="guide" data-guide="observe">
           <summary>星图与观测</summary>
           <dl class="guide">
-            <div><dt>选择天体</dt><dd>在星图中切换航区，点击行星查看轨道和卫星。</dd></div>
+            <div><dt>选择天体</dt><dd>在星图中切换航区，点击行星查看轨道和卫星。在手机上选择暗渊行星，点“资料”查看半径和公转周期。</dd></div>
             <div><dt>环绕观察</dt><dd>鼠标或单指拖动，近观时也可用方向键。</dd></div>
             <div><dt>拉近与拉远</dt><dd>滚轮、双指捏合或 <kbd>+</kbd> <kbd>−</kbd></dd></div>
             <div><dt>暂停 / 复位</dt><dd><kbd>空格</kbd> 切换运动，<kbd>R</kbd> 回到全景。</dd></div>
@@ -23,7 +23,7 @@ export function helpGuide(closeIcon: string) {
         <details name="guide" data-guide="flight">
           <summary>飞船驾驶与着陆</summary>
           <dl class="guide">
-            <div><dt>远航</dt><dd>在天体导航中选择目的地，点击“对准目标”后前进，或按 <kbd>J</kbd> 跃迁。</dd></div>
+            <div><dt>远航</dt><dd>选择目的地，点击“对准目标”后前进，或按 <kbd>J</kbd> 跃迁。暂停时可点“继续并跃迁”。</dd></div>
             <div><dt>自动着陆</dt><dd>接近固体天体后按 <kbd>L</kbd> 下降。刹车或手动操纵可中止。停稳后按 <kbd>E</kbd> 离舱，<kbd>L</kbd> 或 <kbd>R</kbd> 起飞。</dd></div>
             <div><dt>前进 / 减速</dt><dd><kbd>W</kbd> / <kbd>S</kbd> 停稳后继续按 S 倒车。</dd></div>
             <div><dt>平移 / 升降</dt><dd><kbd>A</kbd> <kbd>D</kbd> 平移，<kbd>R</kbd> <kbd>F</kbd> 升降。</dd></div>
