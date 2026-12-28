@@ -753,7 +753,7 @@ export class SolarScene {
   showStarMap(selection: MapSelection, labels: HTMLElement, onSelect: (target: MapTarget) => void) {
     this.leaveFlight();
     if (!this.galaxy) return;
-    this.starMap ??= new StarMapScene(this.renderer, this.hdr, labels, this.galaxy,
+    this.starMap ??= new StarMapScene(this.renderer, this.hdr, this.skyFrame, labels, this.galaxy,
       id => this.modelForStarMap(id), onSelect);
     this.controls.enabled = false;
     this.starMap.resize(this.flightWidth, this.flightHeight);

@@ -1,6 +1,9 @@
 import { maximumEffectLevel } from "./lighting-quality.ts";
 import type { EffectSettings } from "./lighting-quality.ts";
 
+// Keep a full high-quality frame eligible for exact sky reuse at 100% scale.
+export const HIGH_FRAME_PIXELS = 2_100_000;
+
 /** Adaptive resolution with a sharpness floor and steady recovery, targeting a 60 Hz frame budget. */
 export class RenderBudget {
   ratio = 1;
@@ -35,7 +38,7 @@ export class RenderBudget {
     this.minimumRatio = minimumRatio < 0.5 ? minimumRatio * Math.max(1, this.renderScale) : minimumRatio;
     const ultra = quality === "ultra", high = quality === true || quality === "high" || ultra;
     this.deviceLimit = ultra ? 2 : high ? 1.5 : 1;
-    this.pixelLimit = ultra ? 8_300_000 : high ? 2_100_000 : 1_200_000;
+    this.pixelLimit = ultra ? 8_300_000 : high ? HIGH_FRAME_PIXELS : 1_200_000;
     this.ratio = this.ceiling = this.selectedRatio(deviceRatio, width, height);
     this.moving = undefined;
     this.resetSamples();

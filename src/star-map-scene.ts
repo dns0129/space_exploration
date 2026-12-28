@@ -6,6 +6,7 @@ import { MapOrbits } from "./map-orbits";
 import { createBlackHoleModel } from "./black-hole-model";
 import { GalaxySky } from "./galaxy-sky";
 import type { HdrPipeline } from "./hdr-pipeline";
+import type { SkyFrameCache } from "./sky-frame-cache";
 import { getBody } from "./solar-system";
 import type { BodyId } from "./solar-system";
 import type { PlanetModel } from "./planet-models";
@@ -60,7 +61,8 @@ export class StarMapScene {
   private focused?: BodyId;
   private pointer?: { id: number; x: number; y: number; moved: boolean };
 
-  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly hdr: HdrPipeline, private readonly labels: HTMLElement,
+  constructor(private readonly renderer: THREE.WebGLRenderer, private readonly hdr: HdrPipeline,
+    private readonly skyFrame: SkyFrameCache, private readonly labels: HTMLElement,
     texture: THREE.Texture, private readonly modelFor: (id: BodyId) => Promise<PlanetModel>,
     private readonly select: (target: MapTarget) => void) {
     this.sky.setTexture(texture);
@@ -405,7 +407,9 @@ export class StarMapScene {
     if (changed || capture) placeMapLabels(visible, this.width, this.height, this.portrait);
     this.hdr.setBridgeLook(false);
     this.hdr.begin();
-    try { this.renderer.render(this.scene, this.camera); }
+    // The planets and orbit labels keep moving while a steady map reuses
+    // the same panorama target as the flight and observation cameras.
+    try { this.skyFrame.render(this.renderer, this.scene, this.camera, this.sky); }
     finally { this.hdr.finish(); }
     const data = this.renderer.domElement.dataset;
     const projection = this.flat ? "2d" : "3d";

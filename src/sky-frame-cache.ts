@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import type { GalaxySky } from "./galaxy-sky";
+import { HIGH_FRAME_PIXELS } from "./render-budget";
 
 /**
  * Reuse only the exact panorama behind a steady camera. The accretion disk,
  * ships, weather, atmosphere and planetary surfaces remain live. One shared
- * linear target for all views, bounded at 16 MiB even on high-DPI displays.
+ * linear target for all views, at most 16,800,000 bytes in RGBA16F.
  */
 export class SkyFrameCache {
   private readonly capture = new THREE.Scene();
@@ -43,7 +44,7 @@ export class SkyFrameCache {
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, sky: GalaxySky) {
     const target = renderer.getRenderTarget();
-    if (!target || !sky.mesh.visible || target.width * target.height > 2_097_152 || renderer.getScissorTest()) {
+    if (!target || !sky.mesh.visible || target.width * target.height > HIGH_FRAME_PIXELS || renderer.getScissorTest()) {
       this.invalidate();
       if (this.texture && (target?.width !== this.texture.width || target?.height !== this.texture.height)) this.release();
       renderer.render(scene, camera);
