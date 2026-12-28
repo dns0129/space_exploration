@@ -667,6 +667,18 @@
   .ui-panel[data-panel="bodies"] .ui-panel-toggle > span:first-child svg { display: none; }
   .observatory .ui-workspace .flight-touch { --pad-key: 38px; }
 }
+@media (max-width: 365px) and (orientation: portrait) {
+  /* Leave a clear path for the suit between the walking controls, including
+     the fold handle on taller phones. Keep every pad at least 36 px square. */
+  #flight-ui[data-exploration="walking"] .flight-touch {
+    --pad-key: clamp(36px, calc((100vw - 104px) / 6), 40px);
+    border-inline-width: 0;
+    .ui-panel-toggle { margin-inline-start: 0; padding-inline: 7px; }
+    .ui-panel-inner { padding-inline: 0; }
+    :is(.flight-thrust-pad,.flight-steer-pad) { column-gap: 3px; }
+    button[data-flight-input] { min-height: 36px; }
+  }
+}
 @media (max-height: 620px) and (orientation: portrait) {
   .observatory .flight-marker.chase span {
     max-width: min(112px, 25vw);

@@ -123,6 +123,18 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
       await expectNoticeClear(page);
       await expectReachable(page, "#flight-land", "#flight-camera", "#flight-pause",
         '[data-flight-input="KeyW"]', '[data-flight-input="Space"]', '[data-flight-input="ShiftLeft"]');
+      if (width === 320) {
+        await expect.poll(() => page.evaluate(() => {
+          const rect = (key: string) =>
+            document.querySelector(`[data-flight-input="${key}"]`)!.getBoundingClientRect();
+          const left = rect("KeyD"), right = rect("ArrowLeft");
+          const fold = document.querySelector('.flight-touch > .ui-panel-toggle')!.getBoundingClientRect();
+          return left.right <= innerWidth / 2 - 38 && right.left >= innerWidth / 2 + 38
+            && fold.right <= innerWidth / 2 - 46
+            && [left, right, rect("KeyA"), rect("ArrowRight")].every(box =>
+              box.width >= 36 && box.height >= 36 && box.left >= 0 && box.right <= innerWidth);
+        }), { message: "竖屏方向键要让开宇航服，折叠按钮也要留出手臂空间" }).toBe(true);
+      }
       if (width > height) {
         await expectReachable(page, '[data-panel="touch"] > .ui-panel-toggle',
           '[data-panel="instruments"] > .ui-panel-toggle', '[data-flight-input="ArrowRight"]');
