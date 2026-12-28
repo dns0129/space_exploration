@@ -166,7 +166,7 @@ test("慢速行星贴图交接期间受保护，正常淘汰后优先重载，�
     const fresh = performance.now() - entry.used < 60_000;
     cache.bytes = bytes;
     scene.pendingSurfaceSelection = undefined;
-    cache.trimSurfaceMaps(0, new Set(), false, () => {});
+    cache.trimSurfaceMaps(0, new Set(), "observation", () => {});
     const idle = !cache.surface(file) && !scene.touchSurfaceMap("miller").loading;
     scene.currentModel = { body: { id: "miller" } };
     await scene.touchSurfaceMap("miller").loading;
@@ -606,4 +606,144 @@ test("暂停航行期间 8K 失败退避到期仅唤醒一次，重新完成后�
     scene.recordFlightRender();
     return frame(performance.now() + 31_000);
   })).toBe(1);
+});
+
+test("超清近观第三颗行星前释放最早一张 8K 贴图，立即返回上一颗无需重载", async ({ page }) => {
+  await openScene(page, "ultra");
+  const result = await page.evaluate(async () => {
+    const { scene, cache, disposed } = (window as any).textureTest;
+    scene.resizeObserver.disconnect();
+    scene.renderObservation = () => {};
+    const key = (id: string) => id + "-8k.jpg";
+    const loads: string[] = [];
+    let previousFreedBeforeRequest = false;
+    const load = cache.loader.loadAsync.bind(cache.loader);
+    cache.loader.loadAsync = (url: string) => {
+      const match = url.match(/(miller|mann|edmunds)-(?:4|8)k[.]jpg$/);
+      if (match) {
+        loads.push(match[1]);
+        if (match[1] === "edmunds") previousFreedBeforeRequest = !cache.surface(key("miller"));
+      }
+      return load(url);
+    };
+    const view = async (id: string) => {
+      scene.setLoadingView(true);
+      if (!await scene.selectBody(id, () => {})) throw Error(id);
+      cancelAnimationFrame(scene.frame);
+      scene.frame = 0;
+      scene.setLoadingView(false);
+      const map = cache.surface(key(id));
+      const uniforms = scene.currentModel.mapUniforms;
+      if (!map || map !== uniforms.detailMap.value) throw Error("missing " + id);
+      if (uniforms.mapReady.value !== 1) throw Error(id + " ready " + uniforms.mapReady.value);
+      return map;
+    };
+    try {
+      const a = await view("mann");
+      const b = await view("miller");
+      const reused = a === await view("mann");
+      const c = await view("edmunds");
+      const detached = scene.models.get("miller").mapUniforms.detailMap.value !== b;
+      const released = disposed.includes("miller-8k.jpg");
+      const current = cache.surface(key("edmunds")) === c;
+      const back = a === await view("mann");
+      const restored = b !== await view("miller");
+      return { width: a.image.width, reused, current, back, previousFreedBeforeRequest,
+        detached, released, restored, loads };
+    } finally {
+      scene.dispose();
+    }
+  });
+  const wide = result.width > 4096;
+  expect(result).toMatchObject({ reused: true, current: true, back: true,
+    previousFreedBeforeRequest: wide, detached: wide, released: wide, restored: wide,
+    loads: wide ? ["mann", "miller", "edmunds", "miller"] : ["mann", "miller", "edmunds"] });
+});
+
+test("迟到的旧图不会挤掉上一颗近观行星，直接降落按航行预算加载", async ({ page }) => {
+  await openScene(page, "ultra");
+  const result = await page.evaluate(async () => {
+    const { scene, cache } = (window as any).textureTest;
+    const { world } = await import("/shared/flight-state.mjs");
+    const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
+    scene.resizeObserver.disconnect();
+    scene.setLoadingView(true);
+    scene.renderObservation = scene.renderFlightWorld = () => {};
+    await scene.loadSpaceTextures();
+    const load = cache.loader.loadAsync.bind(cache.loader);
+    const uploads: string[] = [];
+    const init = scene.renderer.initTexture.bind(scene.renderer);
+    scene.renderer.initTexture = (texture: any) => {
+      uploads.push(texture.name);
+      return init(texture);
+    };
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    cache.loader.loadAsync = async (url: string) => {
+      if (url.includes("mann-")) await delay;
+      return load(url);
+    };
+    try {
+      const pending = scene.touchSurfaceMap("mann").loading;
+      await scene.selectBody("miller", () => {});
+      const miller = cache.surface("miller-8k.jpg");
+      await scene.selectBody("edmunds", () => {});
+      const edmunds = cache.surface("edmunds-8k.jpg");
+      uploads.length = 0;
+      release();
+      await pending;
+      const wide = miller.image.width > 4096;
+      const late = !!cache.surface("mann-8k.jpg");
+      const uploaded = uploads.some(name => name?.includes("mann-"));
+      await scene.enterFlight("mann", world, () => {}, { kind: "ship", normal: tidalLandingPoint("mann") });
+      return { wide, late, uploaded, landed: scene.dynamics.landingPhase,
+        active: !!cache.surface("mann-8k.jpg"),
+        kept: cache.surface("miller-8k.jpg") === miller && cache.surface("edmunds-8k.jpg") === edmunds };
+    } finally {
+      release();
+      scene.dispose();
+    }
+  });
+  expect(result).toMatchObject({ landed: "landed", kept: true, active: true,
+    late: !result.wide, uploaded: !result.wide });
+});
+
+test("星图收到迟到的航行大图后，切回已缓存的近观行星仍保留上一颗", async ({ page }) => {
+  await openScene(page, "ultra");
+  const result = await page.evaluate(async () => {
+    const { scene, cache } = (window as any).textureTest;
+    scene.resizeObserver.disconnect();
+    scene.setLoadingView(true);
+    scene.renderObservation = () => {};
+    await scene.loadSpaceTextures();
+    const load = cache.loader.loadAsync.bind(cache.loader);
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    cache.loader.loadAsync = async (url: string) => {
+      if (/\/mann-(4|8)k\.jpg$/.test(url)) await delay;
+      return load(url);
+    };
+    try {
+      const pending = scene.touchSurfaceMap("mann").loading;
+      await scene.selectBody("miller", () => {});
+      const miller = cache.surface("miller-8k.jpg");
+      await scene.selectBody("edmunds", () => {});
+      const edmunds = cache.surface("edmunds-8k.jpg");
+      scene.showStarMap({ group: "black-hole" }, document.createElement("div"), () => {});
+      release();
+      await pending;
+      const lateInAtlas = !!cache.surface("mann-8k.jpg");
+      await scene.selectBody("miller", () => {});
+      const lateKept = !!cache.surface("mann-8k.jpg");
+      const same = scene.currentModel.mapUniforms.detailMap.value === miller;
+      await scene.selectBody("edmunds", () => {});
+      return { wide: miller.image.width > 4096, lateInAtlas, lateKept, same,
+        back: scene.currentModel.mapUniforms.detailMap.value === edmunds,
+        ready: scene.currentModel.mapUniforms.mapReady.value };
+    } finally {
+      release();
+      scene.dispose();
+    }
+  });
+  expect(result).toMatchObject({ lateInAtlas: true, lateKept: !result.wide, same: true, back: true, ready: 1 });
 });

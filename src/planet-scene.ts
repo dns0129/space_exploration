@@ -527,6 +527,8 @@ export class SolarScene {
   private earthInDetailRange = false;
   private earthUpgradeAt = 0;
   private selectionVersion = 0;
+  // Flight placement also loads maps before flying becomes true.
+  private observationTarget?: BodyId;
   private readonly resizeObserver: ResizeObserver;
   private targetPosition: THREE.Vector3 | null = null;
   private paused = window.matchMedia("(prefers-reduced-motion: reduce)")
@@ -709,6 +711,7 @@ export class SolarScene {
     this.hideStarMap();
     this.leaveFlight();
     const version = ++this.selectionVersion;
+    this.observationTarget = id;
     // Stop the old close-up before waiting for the next body's downloads.
     if (id !== "earth") {
       if (this.earthUpgrade) this.releaseEarthUpgrade();
@@ -731,7 +734,11 @@ export class SolarScene {
           : createPlanetModel(getBody(id), this.sunDirection, undefined, lazyMap ?? undefined);
       if (model.body.kind === "station") this.finishStarshipHull(model.group);
       this.models.set(id, model);
-    } else if (lazyMap && model.mapUniforms?.detailMap.value !== lazyMap) setSurfaceMap(model, lazyMap, 1);
+    } else if (lazyMap) {
+      // onReady can bind an evicted model at zero blend before it becomes
+      // current. Finish that handoff even when the texture already matches.
+      setSurfaceMap(model, lazyMap, 1);
+    }
     this.mapFades.delete(model);
     this.planet.clear();
     this.planet.add(model.group);
@@ -919,6 +926,10 @@ export class SolarScene {
         this.releaseSurfaceMaps();
         return;
       }
+      // A cancelled request may finish after two other close-ups. It has
+      // no sampler yet, so retire it before uploading or evicting a backtrack.
+      if (this.observationTarget && key !== SURFACE_MAPS[this.observationTarget]?.file
+        && key !== this.currentModel?.surfaceMap?.file && this.textures.dropLateLargeSurface(key)) return;
       this.pendingSurfaceMaps.add(key);
       this.flightFrameDirty = true;
       if (!this.flying || this.renderPolicy.mode === "space") this.applyPendingSurfaceMaps();
@@ -955,6 +966,9 @@ export class SolarScene {
     if (!file || this.destroyed || version !== this.selectionVersion) return null;
     // onReady trims the cache before the caller can install its new model.
     this.pendingSurfaceSelection = { file, version };
+    // A chart can still hold a freshly completed flight request. Even on
+    // a cache hit, trim while the two actual close-ups are both pinned.
+    if (this.observationTarget && this.textures.maximumWidth > 4096) this.releaseSurfaceMaps();
     while (!this.destroyed && version === this.selectionVersion) {
       const revision = this.textureRevision;
       await this.touchSurfaceMap(id, undefined, true)?.loading;
@@ -974,7 +988,8 @@ export class SolarScene {
       ? new Set(this.starMap.visibleBodies().map(id => this.textures.atlasMap(id)?.key))
       : new Set([SURFACE_MAPS[active!]?.file, this.flying ? SURFACE_MAPS[this.dynamics?.target!]?.file : undefined]);
     if (this.pendingSurfaceSelection?.version === this.selectionVersion) pinned.add(this.pendingSurfaceSelection.file);
-    const { used, count } = this.textures.trimSurfaceMaps(budget, pinned, !!this.starMap?.active, texture => {
+    const mode = this.starMap?.active ? "atlas" : this.observationTarget ? "observation" : "flight";
+    const { used, count } = this.textures.trimSurfaceMaps(budget, pinned, mode, texture => {
       for (const model of this.allModels()) if (model.mapUniforms?.detailMap.value === texture) {
         setSurfaceMap(model, null, 0);
         this.mapFades.delete(model);
@@ -1735,6 +1750,7 @@ export class SolarScene {
     placement?: SurfacePlacement,
   ): Promise<boolean> {
     this.hideStarMap();
+    this.observationTarget = undefined;
     const version = ++this.selectionVersion;
     const system = getBody(id).systemId ?? 'solar';
     await prepareTerrainFields(config.bodies.filter(body => bodySystem(body) === system).map(body => body.id));
@@ -1856,6 +1872,7 @@ export class SolarScene {
   }
 
   leaveFlight() {
+    this.observationTarget = undefined;
     ++this.selectionVersion;
     if (!this.flying) return;
     this.flying = false;

@@ -274,22 +274,45 @@ export class SceneTextures {
     return entry;
   }
 
+  /** Only for an unbound response that no active selection requested. */
+  dropLateLargeSurface(key: string) {
+    const texture = this.surface(key);
+    if (!texture || texture.image.width <= 4096) return false;
+    this.surfaceMaps.delete(key);
+    this.release(texture);
+    return true;
+  }
+
   private bytes(texture: THREE.Texture) {
     const { width = 1, height = 1 } = texture.image ?? {};
     return width * height * (texture.format === THREE.RedFormat ? 1 : 4)
       * (texture.generateMipmaps ? 4 / 3 : 1);
   }
 
-  trimSurfaceMaps(budget: number, pinned: ReadonlySet<string | undefined>, atlas: boolean,
+  trimSurfaceMaps(budget: number, pinned: ReadonlySet<string | undefined>, mode: "atlas" | "flight" | "observation",
     detach: (texture: THREE.Texture) => void) {
     const now = performance.now();
     let used = 0;
     for (const texture of this.resident.keys()) used += this.bytes(texture);
     const entries = [...this.surfaceMaps].filter(([, entry]) => entry.texture);
-    if (used > budget) entries.sort((a, b) => a[1].used - b[1].used);
+    // An 8K RGBA surface with mipmaps needs ~171 MiB before counting its
+    // decoded image. Keep an immediate backtrack warm in observation mode,
+    // reserving space for a pending selection before decoding the next one.
+    let large: Set<string> | undefined;
+    if (mode === "observation" && this.maximumWidth > 4096) {
+      large = new Set();
+      for (const [key, entry] of entries)
+        if (entry.texture!.image?.width > 4096) large.add(key);
+      for (const key of pinned)
+        if (key && !this.surface(key) && (surfaceMapsByFile.get(key)?.width ?? 0) > 4096 &&
+            this.surfaceFile(key) === key) large.add(key);
+    }
+    if (used > budget || (large && large.size > 2)) entries.sort((a, b) => a[1].used - b[1].used);
     let count = entries.length;
     for (const [key, entry] of entries) {
-      if (pinned.has(key) || (used <= budget && now - entry.used < surfaceIdleMs)) continue;
+      const excess = large && large.size > 2 && large.has(key);
+      if (pinned.has(key) || (!excess && used <= budget && now - entry.used < surfaceIdleMs)) continue;
+      large?.delete(key);
       const texture = entry.texture!;
       detach(texture);
       used -= this.bytes(texture);
@@ -298,7 +321,7 @@ export class SceneTextures {
       entry.texture = undefined;
       // Defer background streaming to avoid churn under memory pressure.
       // The current body and destination may need this image immediately.
-      entry.deferredUntil = atlas || key.startsWith("atlas/") ? undefined : now + surfaceRetryMs;
+      entry.deferredUntil = mode === "atlas" || key.startsWith("atlas/") ? undefined : now + surfaceRetryMs;
     }
     return { used, count };
   }
