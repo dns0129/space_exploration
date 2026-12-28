@@ -8,6 +8,7 @@ import type { FlightInput, ShipDynamics } from "./ship-dynamics";
 import { WalkingPhysics, CAMERA_COLLISION_RADIUS_M, WALKING_PATCH_SPACING_M } from "./walking-physics.ts";
 import type { WalkingTerrainPatch } from "./walking-physics.ts";
 import { LANDER_FOOT_DROP_M } from "./landing-gear.ts";
+import { INTAKE_JUMP_CLEARANCE_M, LanderClearance } from "./lander-clearance.ts";
 export { initializeWalkingPhysics } from "./walking-physics.ts";
 
 export const BOARD_DISTANCE_M = 12;
@@ -39,6 +40,7 @@ export class WalkingDynamics {
   private readonly radialM = new THREE.Vector3();
   private jumpHeld = false;
   private physics?: WalkingPhysics;
+  private clearance?: LanderClearance;
   readonly config: WorldConfig;
 
   constructor(config: WorldConfig = world) { this.config = config; }
@@ -159,6 +161,7 @@ export class WalkingDynamics {
     const originRadialM = this.anchorRadialM.clone().add(this.localOriginOffsetM);
     this.physics!.ensureTerrain(this.radialM, originRadialM);
     const movement = this.velocity.clone().multiplyScalar(dt);
+    if (!onGround) this.clearance?.limitJump(this.offsetM, normal, movement, this.velocity);
     // Ground following is bounded by travelled distance, so leaving a cliff does
     // not teleport feet down. Rapier still resolves every contact and 50° slope.
     if (onGround && vertical <= 0) this.physics!.controller.enableSnapToGround(Math.max(0.015, movement.length() * Math.tan(50 * Math.PI / 180)));
@@ -219,7 +222,10 @@ export class WalkingDynamics {
       }
       return safe;
     };
-    if (probe(9.6, -2.8)) return;
+    // On low-gravity bodies the ordinary exit is directly below the intake.
+    // Keep the ten-metre walk to the ship but move just ahead of the nacelle.
+    const jumpHeight = WALK_JUMP_SPEED_MPS ** 2 / (2 * Math.max(this.gravity, SUIT_MIN_FALL_ACCELERATION_MPS2));
+    if (jumpHeight >= INTAKE_JUMP_CLEARANCE_M ? probe(9, -Math.sqrt(19)) : probe(9.6, -2.8)) return;
     for (const radius of [10, 8, 6]) for (let i = 0; i < 32; i++) {
       const angle = i * Math.PI / 16;
       const x = radius * Math.cos(angle), z = radius * Math.sin(angle);
@@ -269,6 +275,7 @@ export class WalkingDynamics {
     // Match the parked mesh even for an older save with a tilted hull.
     const groundM = this.localShipPositionM.clone().add(this.boardingOffsetM);
     const radial = this.anchorRadialM.clone().normalize();
+    this.clearance = new LanderClearance(this.boardingOffsetM, radial, ship.orientation);
     const footPlaneM = groundM.addScaledVector(radial, LANDER_FOOT_DROP_M)
       .add(new THREE.Vector3(0, -LANDER_FOOT_DROP_M, 0).applyQuaternion(ship.orientation));
     this.physics = new WalkingPhysics(this.config, this.bodyId!, { footPlaneM, orientation: ship.orientation });
@@ -321,6 +328,7 @@ export class WalkingDynamics {
   reset() {
     this.physics?.dispose();
     this.physics = undefined;
+    this.clearance = undefined;
     this.localFrame = undefined;
     this.localOriginOffsetM.set(0, 0, 0);
     this.localPositionM.set(0, 0, 0);
