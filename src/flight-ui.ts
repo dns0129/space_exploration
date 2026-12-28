@@ -276,6 +276,14 @@ export class FlightInterface {
       }
       if (event.code === "KeyL") {
         event.preventDefault();
+        // The on-screen landing button doubles as the boarding action.
+        // Keep its flight shortcut separate from E on foot and at the helm.
+        if (this.scene?.walking) {
+          this.notify(this.scene.inStation
+            ? `请靠近驾驶台，按 E ${helmAction(this.landingPhase === "landed")}`
+            : "请靠近飞船按 E 返舱，再按 L 起飞");
+          return;
+        }
         this.land();
       }
       if (event.code === "KeyC") {
@@ -899,13 +907,13 @@ export class FlightInterface {
       : !walking?.grounded ? "腾空中 · 重力持续生效"
       : terrain ? `${terrain} · 在地面` : "在地面 · 跟随当地重力");
     const inRange = station ? this.scene?.helmAvailable : walking?.grounded && distance <= BOARD_DISTANCE_M;
-    const label = station ? `${helm}（E）` : returnAction(distanceDm, !!walking?.grounded);
+    const label = this.paused ? "请先继续探索" : station ? `${helm}（E）` : returnAction(distanceDm, !!walking?.grounded);
     const blocked = this.paused ? "请先继续探索" : inRange ? null
       : station ? `落地并靠近驾驶室前窗驾驶台 3 米内，按 E ${helm}`
       : !walking?.grounded ? "请先落地，再返回飞船" : "请靠近停泊飞船至 12 米内，再进入飞船";
     reading("#flight-land", label);
     pilotAction("#flight-land", label, blocked);
-    this.marker.classList.toggle("return-available", !!inRange);
+    this.marker.classList.toggle("return-available", !blocked);
   }
   private lockNavigation(locked: boolean, walking: boolean) {
     for (const button of document.querySelectorAll<HTMLButtonElement | HTMLSelectElement>("[data-body], #satellite-target, #star-system")) {

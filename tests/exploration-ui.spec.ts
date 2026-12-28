@@ -164,8 +164,12 @@ test("暗渊星图支持降落，精简驾驶台保留离舱、返舱和触控",
   await expect(guide.locator("details[open]")).toHaveAttribute("data-guide", "walk");
   await expect(pause).toHaveText("继续探索");
   await guide.getByRole("button", { name: "关闭操作指南" }).click();
+  await expect(page.locator("#flight-land")).toBeDisabled();
+  await expect(page.locator("#flight-land")).toHaveText("请先继续探索");
+  await expect(page.locator("#flight-marker")).not.toHaveClass(/return-available/);
   await pause.click();
   await expect(page.locator("#flight-land")).toBeEnabled();
+  await expect(page.locator("#flight-marker")).toHaveClass(/return-available/);
   if (mobile) await page.locator("#flight-land").tap();
   else await page.locator("#flight-land").click();
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "flight");

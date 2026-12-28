@@ -104,6 +104,10 @@ test("落地离舱、徒步和跳跃、近船返舱、暂停与存档恢复均�
 
   // The immediate boarding path is available before moving away from the ship.
   await expect(page.locator("#flight-land")).toBeEnabled();
+  await page.keyboard.press("KeyL");
+  await expect(page.locator("#toast")).toContainText("按 E 返舱");
+  await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "walking");
+  await expect(page.locator("#flight-land")).toBeEnabled();
   if (mobile) await page.locator("#flight-land").click();
   else await page.keyboard.press("KeyE");
   await expect(page.locator("#flight-ui")).toHaveAttribute("data-mode", "flight");
