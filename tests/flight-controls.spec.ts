@@ -138,3 +138,78 @@ test("两帧之间短按只跳一次，取消、失焦和返舱后不重放", as
   await page.keyboard.press("Space");
   expect(await sample()).toEqual([false, false]); // native button activation
 });
+
+test("自动起降中短按刹车只中止当前阶段，取消或切换模式后不重放", async ({ page }, info) => {
+  // This page has no animation loop, so both edges arrive before the same
+  // physics sample regardless of how quickly the browser dispatches them.
+  await page.evaluate(async () => {
+    const { FlightControls } = await import("/src/flight-controls.ts");
+    const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+    const { prepareTerrainFields } = await import("/shared/terrain-fields.mjs");
+    await prepareTerrainFields(["earth"]);
+    const fixture = window as any;
+    fixture.controls.dispose();
+    const ship = fixture.ship = new ShipDynamics();
+    fixture.controls = new FlightControls(document.querySelector("canvas")!, () => ship.landingPhase);
+    document.querySelector("#jump")!.textContent = "刹车";
+  });
+  const brake = page.locator("#jump");
+  const touch = () => info.project.name === "mobile" ? brake.tap() : brake.click();
+  const tap = () => info.project.name === "mobile" ? touch() : page.keyboard.press("Space");
+  const sample = () => page.evaluate(() => {
+    const { controls } = window as any;
+    return [controls.read().brake, controls.read().brake];
+  });
+  await page.locator("canvas").focus();
+  for (const phase of ["descending", "ascending"]) {
+    await page.evaluate(phase => {
+      const { ship, controls } = window as any;
+      if (phase === "descending") ship.startLanding();
+      else {
+        ship.placeOnSurface("earth", [1, 0, 0]);
+        ship.takeOff();
+        ship.stepPilotFrame(0.2, controls.read());
+      }
+    }, phase);
+    await tap();
+    expect(await page.evaluate(() => {
+      const { controls, ship } = window as any;
+      const before = ship.landingPhase;
+      ship.camera = ship.camera === "cockpit" ? "chase" : "cockpit";
+      const input = controls.read();
+      ship.stepPilotFrame(0.05, input);
+      return [before, input.brake, ship.landingPhase, controls.read().brake];
+    })).toEqual([phase, true, "manual", false]);
+  }
+
+  await tap(); // Manual flight still requires a held brake.
+  expect(await sample()).toEqual([false, false]);
+  await page.evaluate(() => (window as any).ship.startLanding());
+  await tap();
+  await page.evaluate(() => (window as any).ship.cancelLanding());
+  expect(await sample()).toEqual([false, false]);
+  await page.evaluate(() => (window as any).ship.startLanding());
+  await tap();
+  await page.evaluate(() => {
+    const { ship } = window as any;
+    ship.placeOnSurface("earth", [1, 0, 0]);
+    ship.takeOff();
+  });
+  expect(await sample()).toEqual([false, false]); // Opposite guidance phase.
+  for (const event of ["pointercancel", "lostpointercapture"]) {
+    await brake.evaluate((button, event) => button.addEventListener("pointerdown", down => {
+      button.dispatchEvent(new PointerEvent(event, { pointerId: (down as PointerEvent).pointerId }));
+    }, { once: true }), event);
+    await touch();
+    expect(await sample()).toEqual([false, false]);
+  }
+  await tap();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  expect(await sample()).toEqual([false, false]);
+  await tap();
+  await page.evaluate(() => (window as any).controls.clear()); // Pause.
+  expect(await sample()).toEqual([false, false]);
+  await tap();
+  await page.evaluate(() => (window as any).controls.setWalking(true));
+  expect(await sample()).toEqual([false, false]);
+});

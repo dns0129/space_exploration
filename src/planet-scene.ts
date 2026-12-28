@@ -1743,7 +1743,7 @@ export class SolarScene {
     this.starsEnabled = true;
     this.useSystemBackground(this.dynamics!.systemId);
     this.flightControls?.dispose();
-    this.flightControls = new FlightControls(this.renderer.domElement);
+    this.flightControls = new FlightControls(this.renderer.domElement, () => this.flightPaused ? undefined : dynamics.landingPhase);
     this.flightControls.setWalking(walker.active);
     this.renderer.domElement.setAttribute(
       "aria-label",
