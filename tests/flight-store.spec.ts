@@ -45,6 +45,102 @@ test("刷新后确认已到达本机服务的退出存档，再次读取能看�
   expect(result).toEqual({ restored: saved, pending: null, latest: { ...saved, elapsed: 74 } });
 });
 
+test("待同步存档缺失地形或内容无效时暂停读档，恢复后仍优先读取本机进度", async ({ page }) => {
+  const newer = { ...await seedCheckpoint(page, "mann"), elapsed: 75 };
+  const result = await page.evaluate(async newer => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const store = new FlightStore();
+    await store.connect();
+    const send = window.fetch;
+    let failTerrain = true, reads = 0;
+    window.fetch = async (url, init) => {
+      if (url === "/api/flight/save") reads++;
+      if (failTerrain && String(url).includes("/terrain/")) {
+        failTerrain = false;
+        return new Response(null, { status: 503 });
+      }
+      return send(url, init);
+    };
+    const key = "voyager-flight-v1", flag = "voyager-flight-pending-sync";
+    const raw = JSON.stringify(newer);
+    try {
+      const failures = [];
+      for (const candidate of ["{", JSON.stringify({ elapsed: -1 }), raw]) {
+        localStorage.setItem(key, candidate);
+        localStorage.setItem(flag, candidate);
+        const rejected = await store.read().then(() => false, () => true);
+        failures.push(rejected && localStorage.getItem(key) === candidate && localStorage.getItem(flag) === candidate);
+      }
+      const readsBeforeRetry = reads;
+      const restored = await store.read();
+      return { failures, readsBeforeRetry, restored, pending: localStorage.getItem(flag) === raw };
+    } finally {
+      window.fetch = send;
+    }
+  }, newer);
+  expect(result).toEqual({ failures: [true, true, true], readsBeforeRetry: 0, restored: newer, pending: true });
+});
+
+test("存储空间不足时两个键各自写入失败都不损坏旧档，相同待同步内容无需重写", async ({ page }) => {
+  const saved = await seedCheckpoint(page, "miller");
+  const result = await page.evaluate(async saved => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const key = "voyager-flight-v1", flag = "voyager-flight-pending-sync";
+    const raw = JSON.stringify(saved), write = Storage.prototype.setItem;
+    const outcomes = [];
+    let blocked = "", attempts = 0;
+    Storage.prototype.setItem = function (k, v) {
+      attempts++;
+      if (k === blocked) throw new DOMException("quota", "QuotaExceededError");
+      write.call(this, k, v);
+    };
+    try {
+      for (const pending of [false, true]) {
+        for (const denied of [flag, key]) {
+          write.call(localStorage, key, raw);
+          if (pending) write.call(localStorage, flag, raw);
+          else localStorage.removeItem(flag);
+          blocked = denied;
+          const rejected = await new FlightStore().save({ ...saved, elapsed: 76 }).then(() => false, () => true);
+          outcomes.push(rejected && localStorage.getItem(key) === raw && localStorage.getItem(flag) === (pending ? raw : null));
+        }
+      }
+      attempts = 0;
+      const identical = await new FlightStore().save(saved, true);
+      return { outcomes, identical, attempts };
+    } finally {
+      Storage.prototype.setItem = write;
+    }
+  }, saved);
+  expect(result).toEqual({ outcomes: [true, true, true, true], identical: "local", attempts: 0 });
+});
+
+test("本机写入失败但服务器确认保存后，重新连接不会再读到过时的待同步副本", async ({ page }) => {
+  const saved = await seedCheckpoint(page, "edmunds");
+  const result = await page.evaluate(async saved => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const store = new FlightStore();
+    await store.save({ ...saved, elapsed: 77 });
+    await store.connect();
+    const flag = "voyager-flight-pending-sync", write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === flag) throw new DOMException("quota", "QuotaExceededError");
+      write.call(this, k, v);
+    };
+    try {
+      const destination = await store.save({ ...saved, elapsed: 78 });
+      const reopened = new FlightStore();
+      await reopened.connect();
+      return { destination, pending: localStorage.getItem(flag), restored: await reopened.read(),
+        local: JSON.parse(localStorage.getItem("voyager-flight-v1")!) };
+    } finally {
+      Storage.prototype.setItem = write;
+    }
+  }, saved);
+  const latest = { ...saved, elapsed: 78 };
+  expect(result).toEqual({ destination: "server", pending: null, restored: latest, local: latest });
+});
+
 async function seedCheckpoint(page: Page, id = "earth") {
   const world = await (await page.request.get("/api/world")).json();
   const body = world.bodies.find((candidate: any) => candidate.id === id);
@@ -225,9 +321,14 @@ test("网络没有响应时仍按原期限返回有效本机存档并保留后�
 });
 
 test("未恢复的检查点能跨过自动保存周期和退出，主动恢复后重新自动保存", async ({ page }) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const saved = await seedCheckpoint(page);
   await page.setViewportSize({ width: 840, height: 620 });
+  // Two real scene loads plus a full autosave interval. Keep the time budget
+  // for those events independent of the device's screen density.
+  await page.addInitScript(() => localStorage.setItem("voyager-graphics-v2", JSON.stringify({
+    baseQuality: "standard", preset: "standard", renderScale: 0.5,
+  })));
   await page.evaluate(s => localStorage.setItem("voyager-flight-v1", JSON.stringify(s)), saved);
   await page.goto("/?mode=flight#planet=mars");
   await expect(page.locator("#flight-resume")).toBeEnabled();
@@ -245,9 +346,19 @@ test("未恢复的检查点能跨过自动保存周期和退出，主动恢复�
   await page.getByRole("button", { name: "自由航行", exact: true }).click();
   await page.locator("#flight-resume").click();
   await expect(page.locator("#flight-target")).toHaveText("地球");
+  await expect(page.locator("#flight-ui")).toHaveAttribute("data-landed", "true");
+  // The target label can update before the first post-restore physics tick.
+  await expect.poll(async () => {
+    const time = await page.locator("#flight-time").textContent();
+    const [minutes, seconds] = time!.split(":").map(Number);
+    return minutes * 60 + seconds;
+  }).toBeGreaterThan(saved.elapsed);
   await page.locator("#mode-observe").click();
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("voyager-flight-v1")!).elapsed)).toBeGreaterThan(saved.elapsed);
-  expect((await read()).target).toBe(saved.target);
+  const local = () => page.evaluate(() => JSON.parse(localStorage.getItem("voyager-flight-v1")!));
+  await expect.poll(async () => (await local()).elapsed).toBeGreaterThan(saved.elapsed);
+  const updated = await local();
+  expect(updated.target).toBe(saved.target);
+  await expect.poll(read).toEqual(updated);
 });
 
 test("退出时跳过已确认的相同存档，变动的进度仍以保活请求写入本机服务", async ({ page }) => {

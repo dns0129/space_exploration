@@ -13,7 +13,37 @@ async function prepareSavedTerrain(value: unknown) {
 const key = "voyager-flight-v1";
 const pendingKey = "voyager-flight-pending-sync";
 
-type Checkpoint = { state: FlightState; serialized: string; local: boolean; acknowledged: boolean };
+type Checkpoint = {
+  state: FlightState;
+  serialized: string;
+  local: boolean;
+  acknowledged: boolean;
+  previous?: string | null;
+};
+
+async function readLocalCheckpoint(raw: string): Promise<FlightState> {
+  const value = JSON.parse(raw);
+  await prepareSavedTerrain(value);
+  const state = validateFlightState(value);
+  if (!state) throw new Error("无法读取本机存档");
+  return state;
+}
+
+// The existing format uses two identical JSON strings for unsynced progress.
+// Reserve the marker first. A quota error must never leave a new primary
+// without its marker, or the old server checkpoint would win on reconnect.
+function stageLocal(raw: string, previous: string | null, marker: string | null) {
+  if (marker !== raw) localStorage.setItem(pendingKey, raw);
+  try {
+    if (previous !== raw) localStorage.setItem(key, raw);
+  } catch (error) {
+    if (marker !== raw && localStorage.getItem(key) === previous && localStorage.getItem(pendingKey) === raw) {
+      if (marker === null) localStorage.removeItem(pendingKey);
+      else localStorage.setItem(pendingKey, marker);
+    }
+    throw error;
+  }
+}
 
 function isLoopback() {
   const host = location.hostname;
@@ -110,19 +140,15 @@ export class FlightStore {
     }
     // A successful local fallback is newer than the last acknowledged server
     // checkpoint. Reconnecting must not discard it during a graphics-heavy reload.
-    let pending: { state: FlightState; serialized: string } | undefined;
+    let pendingRaw: string | undefined;
     try {
       const local = localStorage.getItem(key);
-      if (local && localStorage.getItem(pendingKey) === local) {
-        const value = JSON.parse(local);
-        await prepareSavedTerrain(value);
-        const state = validateFlightState(value);
-        if (state) {
-          if (!this.localServer) return state;
-          pending = { state, serialized: local };
-        }
-      }
+      if (local !== null && localStorage.getItem(pendingKey) === local) pendingRaw = local;
     } catch { /* Storage may be unavailable; retain the server path. */ }
+    // Once a pending checkpoint is identified, a missing terrain file or
+    // invalid record must pause autosave, not silently restore older progress.
+    const pending = pendingRaw === undefined ? undefined : await readLocalCheckpoint(pendingRaw);
+    if (pending && !this.localServer) return pending;
     if (this.online)
       try {
         const saved = await fetchWithDeadline(
@@ -134,13 +160,13 @@ export class FlightStore {
         // byte-for-byte match acknowledges it. A newer local save always wins.
         if (pending) {
           if (connection === this.connection && revision === this.revision
-            && JSON.stringify(saved.state) === pending.serialized) {
-            this.lastAcknowledged = pending.serialized;
+            && JSON.stringify(saved.state) === pendingRaw) {
+            this.lastAcknowledged = pendingRaw;
             try {
-              if (localStorage.getItem(pendingKey) === pending.serialized) localStorage.removeItem(pendingKey);
+              if (localStorage.getItem(pendingKey) === pendingRaw) localStorage.removeItem(pendingKey);
             } catch { /* The local checkpoint remains usable without acknowledgement. */ }
           }
-          return pending.state;
+          return pending;
         }
         await prepareSavedTerrain(saved.state);
         const state = validateFlightState(saved?.state);
@@ -153,15 +179,9 @@ export class FlightStore {
           this.online = false;
         }
       }
-    if (pending) return pending.state;
+    if (pending) return pending;
     const raw = localStorage.getItem(key);
-    if (raw !== null) {
-      const value = JSON.parse(raw);
-      await prepareSavedTerrain(value);
-      const state = validateFlightState(value);
-      if (state) return state;
-      throw new Error("无法读取本机存档");
-    }
+    if (raw !== null) return readLocalCheckpoint(raw);
     if (readError) throw new Error("无法读取服务端存档");
     return null;
   }
@@ -193,26 +213,29 @@ export class FlightStore {
       safe = validateFlightState(state);
     }
     if (!safe || revision < this.localRevision) return;
-    let local = false;
+    let local = false, previous: string | null | undefined;
     const serialized = JSON.stringify(safe);
     try {
+      previous = localStorage.getItem(key);
+      const marker = localStorage.getItem(pendingKey);
       // A paused reload of an acknowledged checkpoint has no new progress.
       // A redundant POST at pagehide could leave a false pending-sync flag.
       if (leavingPage && this.online && this.lastAcknowledged === serialized
-        && localStorage.getItem(key) === serialized && localStorage.getItem(pendingKey) === null)
+        && previous === serialized && marker === null) {
+        this.localRevision = revision;
         return { state: safe, serialized, local: true, acknowledged: true };
-      localStorage.setItem(key, serialized);
+      }
+      stageLocal(serialized, previous, marker);
       this.localRevision = revision;
       local = true;
-      localStorage.setItem(pendingKey, serialized);
     } catch {
       /* Server storage can still succeed. */
     }
-    return { state: safe, serialized, local, acknowledged: false };
+    return { state: safe, serialized, local, acknowledged: false, previous };
   }
   private async write(copy: Checkpoint, leavingPage: boolean, send: boolean,
     connection: number, revision: number): Promise<"server" | "local"> {
-    const { serialized, local, acknowledged } = copy;
+    const { serialized, local, acknowledged, previous } = copy;
     if (acknowledged) return "server";
     if (send)
       try {
@@ -227,11 +250,24 @@ export class FlightStore {
           },
         );
         if (saved) {
-          if (connection === this.connection) this.lastAcknowledged = serialized;
           try {
-            if (revision === this.localRevision && localStorage.getItem(pendingKey) === serialized)
+            const marker = localStorage.getItem(pendingKey);
+            if (local && revision === this.localRevision && marker === serialized)
               localStorage.removeItem(pendingKey);
+            // The server may have accepted a save that didn't fit locally.
+            // Only a newer successful stage supersedes that acknowledgement.
+            // A second failed save (e.g. on exit) must not revive the old copy.
+            if (!local && revision > this.localRevision && previous !== undefined) {
+              const primary = localStorage.getItem(key);
+              const unchanged = primary === previous && (marker === null || marker === previous);
+              // A preceding POST in this queue may already have refreshed the copy.
+              if (unchanged || (marker === null && primary === this.lastAcknowledged)) {
+                if (marker !== null) localStorage.removeItem(pendingKey);
+                if (primary !== serialized) localStorage.setItem(key, serialized);
+              }
+            }
           } catch { /* A server acknowledgement remains valid without local storage. */ }
+          if (connection === this.connection) this.lastAcknowledged = serialized;
           return "server";
         }
       } catch {

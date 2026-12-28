@@ -155,3 +155,39 @@ test("自动保存未返回时关页，较新快照同步写入并受验证保�
   expect(result).toEqual({ exiting: [38, 38], read: 38, afterOld: [38, 38], rejected: true,
     posts: [[35, false], [38, true]], final: [38, 38] });
 });
+
+test("本机空间不足时，较晚退出保存成功或失败均可恢复最后一次成功的进度", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const g = (window as any).game;
+    const write = Storage.prototype.setItem;
+    const outcomes = [];
+    for (const [exitElapsed, exitOk] of [[56, false], [56, true], [54, false]] as const) {
+      const store = new g.FlightStore();
+      await store.save({ ...g.current, elapsed: 54 });
+      await store.connect();
+      Storage.prototype.setItem = function (k, v) {
+        if (k === "voyager-flight-pending-sync") throw new DOMException("quota", "QuotaExceededError");
+        write.call(this, k, v);
+      };
+      try {
+        const saving = store.save({ ...g.current, elapsed: 55 });
+        await g.drain();
+        // Reusing the existing 54s checkpoint fits even when 56s does not.
+        const exiting = store.save({ ...g.current, elapsed: exitElapsed }, true).catch(() => "failed");
+        await g.respond(true);
+        await g.respond(exitOk);
+        const reopened = new g.FlightStore();
+        await reopened.connect();
+        outcomes.push([await saving, await exiting, g.local(), (await reopened.read()).elapsed]);
+      } finally {
+        Storage.prototype.setItem = write;
+      }
+    }
+    return outcomes;
+  });
+  expect(result).toEqual([
+    ["server", "failed", [55, null], 55],
+    ["server", "server", [56, null], 56],
+    ["server", "local", [54, 54], 54],
+  ]);
+});
