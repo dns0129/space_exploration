@@ -336,6 +336,9 @@ export class SolarScene {
   private readonly warpEffect = createWarpEffect();
   private readonly flightLight = new FlightLight();
   private surfaceMapBody: BodyId | null = null;
+  // A cold restore may show the ground before a globe has ever been created.
+  // Track only the texture ID, so a discarded 8K image is never held here.
+  private groundFade?: { body: BodyId; textureId?: number; value: number };
   private galaxy?: THREE.Texture;
   private backgroundSystem: SystemId = "solar";
   private starsEnabled = true;
@@ -1001,10 +1004,14 @@ export class SolarScene {
     publishMetric(canvas, "textureCacheCount", String(count));
   }
 
+  private advanceMapBlend(value: number, delta: number) {
+    if (value < 1) this.flightFrameDirty = true;
+    return Math.min(1, value + delta / 0.7);
+  }
+
   private advanceMapFade(model: PlanetModel, delta: number) {
     const ready = model.mapUniforms!.mapReady;
-    if (ready.value < 1) this.flightFrameDirty = true;
-    ready.value = Math.min(1, ready.value + delta / 0.7);
+    ready.value = this.advanceMapBlend(ready.value, delta);
     if (ready.value >= 1) this.mapFades.delete(model);
   }
 
@@ -1486,6 +1493,13 @@ export class SolarScene {
     this.hdr.begin();
     try { this.renderWorldLayers(); this.renderShip(environment); }
     finally { this.hdr.finish(); this.renderMetrics.finish(); }
+    // Arm a local fade only after actually drawing a fallback. Preloaded
+    // landings and camera setup without a render keep their full first frame.
+    const id = environment.body.id;
+    if (this.renderPolicy.mode === "surface" && this.surfaceScene.group.visible
+      && this.surfaceMapBody === id && SURFACE_MAPS[id] && !this.surfaceScene.hasHorizonPhoto) {
+      this.groundFade ??= { body: id, value: 0 };
+    }
   }
 
   private renderShip(environment: FlightEnvironment) {
@@ -1666,7 +1680,8 @@ export class SolarScene {
       // A still, paused scene only needs a new sample after an input, a
       // resource completion or a camera change. Zero marks pending HUD data.
       if (this.flightPaused && !this.bridgeView && this.stillSeconds > 0.4 && !this.flightFrameDirty
-        && !this.photoCapture && (this.renderPolicy.mode === "surface" ? !this.surfaceMapFade()
+        && !this.photoCapture && (this.renderPolicy.mode === "surface"
+          ? !this.surfaceMapFade() && this.groundFade?.textureId === undefined
           : !this.mapFades.size && !this.pendingSurfaceMaps.size)
         && this.flightMetrics > 0 && this.flightCameraQuiet()) {
         const earth = this.renderPolicy.mode === "space" && this.flightModelById.get("earth");
@@ -1766,7 +1781,7 @@ export class SolarScene {
     } else dynamics.jump(id);
     await this.loadSpaceTextures();
     if (system === "solar") await this.loadEarthTextures(onProgress);
-    if (placement) await this.loadSurfaceMap(id, version);
+    const landingMap = placement ? await this.loadSurfaceMap(id, version) : null;
     if (this.pendingSurfaceSelection?.version === version) this.pendingSurfaceSelection = undefined;
     if (this.destroyed || version !== this.selectionVersion) return false;
     // Allocate WASM objects only after asynchronous loading has been accepted.
@@ -1782,6 +1797,14 @@ export class SolarScene {
     }
     this.walker?.reset();
     this.stationInterior?.leave();
+    // A previously distant globe may be partway through streaming. Direct
+    // placement has already waited for this map and should show it in full.
+    const landingModel = landingMap && this.flightModelById.get(id);
+    if (landingModel?.mapUniforms && landingMap) {
+      setSurfaceMap(landingModel, landingMap, 1);
+      this.mapFades.delete(landingModel);
+    }
+    this.groundFade = undefined;
     this.dynamics = dynamics;
     this.walker = walker;
     if (placement && id === "venus") {
@@ -1880,6 +1903,7 @@ export class SolarScene {
     this.stationInterior?.leave();
     this.explorerView.group.visible = false;
     this.flightFrameDirty = true;
+    this.groundFade = undefined;
     this.surfaceScene.releaseIdleSurface();
     // Retire the last frame's references to the disposed terrain arrays.
     // Other scenes keep their render lists and can still resume immediately.
@@ -2301,11 +2325,14 @@ export class SolarScene {
       // first image arrives here, fade it only over an already visible globe.
       if (localGlobe && model.mapUniforms && model.surfaceMap) {
         const map = this.textures.surface(model.surfaceMap.file);
-        if (map && model.mapUniforms.detailMap.value !== map) {
-          const fade = sawGlobe && !model.mapUniforms.detailMap.value;
-          setSurfaceMap(model, map, fade ? 0 : 1);
-          if (fade) this.mapFades.add(model);
+        const local = map && this.groundFade?.textureId === map.id ? this.groundFade : undefined;
+        if (map && (local || model.mapUniforms.detailMap.value !== map)) {
+          // On ascent both layers must continue the same in-flight blend.
+          const ready = local?.value ?? (sawGlobe && !model.mapUniforms.detailMap.value ? 0 : 1);
+          setSurfaceMap(model, map, ready);
+          if (ready < 1) this.mapFades.add(model);
           else this.mapFades.delete(model);
+          if (local) this.groundFade = undefined;
         }
       }
       this.configureModelLighting(model);
@@ -2365,6 +2392,11 @@ export class SolarScene {
       clouds ?? null, cloudRotation,
       new THREE.Vector3(...(map?.tint ?? [1, 1, 1])));
     this.surfaceMapBody = bodyId;
+    const fade = this.groundFade;
+    if (fade && fade.body === bodyId) {
+      if (fade.textureId !== undefined && fade.textureId !== texture?.id) this.groundFade = undefined;
+      else fade.textureId = texture?.id;
+    }
   }
 
   /** Both the bridge windows and the shuttle see the same outer atmosphere.
@@ -2428,6 +2460,8 @@ export class SolarScene {
       atmosphereKm: environment.body.atmosphereKm, altitudeKm: environment.altitudeKm,
       groundAltitudeKm: environment.groundAltitudeKm, solid: environment.profile.solid, warping: ship.warping });
     if (mode !== previousMode) this.flightFrameDirty = true;
+    if (this.groundFade && (mode !== "surface" || this.groundFade.body !== environment.body.id))
+      this.groundFade = undefined;
     if (mode !== previousMode || this.surfaceScene.sky.parent !== (mode === "surface" ? this.surfaceWorldScene : this.spaceScene)) {
       const scene = mode === "surface" ? this.surfaceWorldScene : this.spaceScene;
       scene.add(this.surfaceScene.sky, this.flightLight.mesh);
@@ -2579,13 +2613,22 @@ export class SolarScene {
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
     if (mode === "surface") {
       const fade = this.surfaceMapFade();
-      if (fade) this.advanceMapFade(fade, delta);
+      let mapBlend = 1;
+      if (fade) {
+        this.groundFade = undefined;
+        this.advanceMapFade(fade, delta);
+        mapBlend = fade.mapUniforms!.mapReady.value;
+      } else if (this.groundFade?.textureId !== undefined) {
+        const local = this.groundFade;
+        mapBlend = local.value = this.advanceMapBlend(local.value, delta);
+        if (mapBlend >= 1) this.groundFade = undefined;
+      }
       // First person hides the articulated suit. Only the parked hull casts a shadow.
       const staticLander = parked || (this.walker?.active && this.explorerCamera === "first"
         && this.walker.grounded && this.walker.velocity.lengthSq() === 0);
       this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
         this.walking ? this.walker : undefined, environment, this.stellarSamples, staticLander, orbitalWeight,
-        fade?.mapUniforms?.mapReady.value ?? 1);
+        mapBlend);
     } else this.updateOrbitalSky(ship, environment);
     this.flightLight.update(ship, this.camera, this.flightSun, this.aboardStarship ? "earth-station" : undefined, environment, this.stellarSamples[0]);
     this.useSystemBackground(ship.systemId);

@@ -412,12 +412,13 @@ export const groundAerialLight = /* glsl */ `
   // The local sky is drawn behind opaque ground; account for air between
   // the pilot and a distant ridge even after the orbital image has loaded.
   float air = (1.0 - exp(-groundDistance / 17500.0)) * groundAtmosphere;
-  float haze = air * mix(0.56, mix(0.055,0.49,fieldClose), groundMapReady * groundMapBlend);
+  float groundPhotoWeight = groundMapReady * groundMapBlend;
+  float haze = air * mix(0.56, mix(0.055,0.49,fieldClose), groundPhotoWeight);
   #if GROUND_KIND == 0
     // Satellite albedo already carries a little skylight. Blend in the
     // local aerosol contribution gradually to avoid tinting dark terrain
     // blue in the last few hundred metres of a vertical descent.
-    haze *= mix(1.0, 0.10 + 0.90*smoothstep(65.0,1800.0,groundDistance), groundMapReady);
+    haze *= mix(1.0, 0.10 + 0.90*smoothstep(65.0,1800.0,groundDistance), groundPhotoWeight);
   #endif
   outgoingLight = mix(outgoingLight, groundFog, haze);
 `;

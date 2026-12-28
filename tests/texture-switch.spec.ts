@@ -747,3 +747,110 @@ test("星图收到迟到的航行大图后，切回已缓存的近观行星仍�
   });
   expect(result).toMatchObject({ lateInAtlas: true, lateKept: !result.wide, same: true, back: true, ready: 1 });
 });
+
+test("低空读档等到首图后渐变，暂停时画完最后一步再静止，起飞延续进度", async ({ page }) => {
+  await openScene(page);
+  const release = await holdResponse(page, "low/edmunds-4k.jpg");
+  const releaseIce = await holdResponse(page, "low/mann-4k.jpg");
+  try {
+    const warm = await page.evaluate(async () => {
+      const { world } = await import("/shared/flight-state.mjs");
+      const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
+      const { ShipDynamics } = await import("/src/ship-dynamics.ts");
+      const t = (window as any).textureTest, scene = t.scene;
+      scene.resizeObserver.disconnect();
+      // Keep neighbouring planets below the distant-globe culling threshold.
+      scene.container.style.height = "48px";
+      scene.resize();
+      await scene.enterFlight("miller", world, () => {}, { kind: "ship", normal: tidalLandingPoint("miller") });
+      cancelAnimationFrame(scene.frame);
+      scene.setFlightPaused(true);
+      scene.setPhotoMode(true);
+      t.field = scene.surfaceScene.terrainUniforms;
+      t.tick = () => {
+        scene.animate(scene.lastTime + 140);
+        cancelAnimationFrame(scene.frame);
+      };
+      t.land = (id: "mann" | "edmunds") => {
+        const ship = new ShipDynamics(world);
+        if (ship.placeOnSurface(id, tidalLandingPoint(id)) || !scene.restoreFlight(ship.snapshot()))
+          throw Error("未能恢复 " + id);
+        scene.lastTime = Math.floor(performance.now());
+        scene.stillSeconds = 1;
+        scene.frameLimiter.reset();
+        t.tick();
+        return [t.field.groundMapReady.value, scene.flightModelById.has(id)];
+      };
+      const warm = [t.field.groundMapReady.value, t.field.groundMapBlend.value];
+      return { warm, cold: t.land("edmunds") };
+    });
+    expect(warm).toEqual({ warm: [1, 1], cold: [0, false] });
+
+    release();
+    const samples = await page.evaluate(async () => {
+      const { scene, field, tick, land } = (window as any).textureTest;
+      const entry = scene.touchSurfaceMap("edmunds");
+      await entry.loading;
+      const result = [];
+      for (let i = 0; i < 6; i++) {
+        const before = scene.worldRenderCount;
+        tick();
+        result.push([field.groundHorizonMap.value === entry.texture, field.groundMapReady.value,
+          Math.round(field.groundMapBlend.value * 100), scene.worldRenderCount - before]);
+      }
+      return { result, next: land("mann") };
+    });
+    expect(samples.result).toEqual([20, 40, 60, 80, 100, 100].map((n, i) => [true, 1, n, i < 5 ? 1 : 0]));
+    expect(samples.next).toEqual([0, false]);
+
+    releaseIce();
+    const lift = await page.evaluate(async () => {
+      const { scene, field, tick } = (window as any).textureTest;
+      const { world } = await import("/shared/flight-state.mjs");
+      const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
+      const entry = scene.touchSurfaceMap("mann");
+      await entry.loading;
+      tick();
+      const before = field.groundMapBlend.value;
+      const body = world.bodies.find(b => b.id === "mann")!;
+      const up = tidalLandingPoint("mann")!;
+      const r = body.radius + body.atmosphereKm * 0.83 / world.unitsKm;
+      if (!scene.restoreFlight({ version: 2, worldLayoutVersion: world.layoutVersion, systemId: "black-hole",
+        position: body.position.map((c, i) => c + up[i] * r), velocity: [0, 0, 0],
+        orientation: [0, 0, 0, 1], target: "mann", camera: "cockpit", assist: true, elapsed: 0 }))
+        throw Error("未能恢复交接高度");
+      const model = scene.flightModelById.get("mann");
+      const handoff = model.mapUniforms.mapReady.value;
+      tick();
+      return [before, handoff, model.mapUniforms.mapReady.value, field.groundMapBlend.value]
+        .map(v => Math.round(v * 100));
+    });
+    expect(lift).toEqual([20, 20, 40, 40]);
+  } finally {
+    release();
+    releaseIce();
+  }
+});
+
+test("曾经只显示在远处的星球直接着陆时首帧使用预载贴图", async ({ page }) => {
+  await openScene(page);
+  const result = await page.evaluate(async () => {
+    const { world } = await import("/shared/flight-state.mjs");
+    const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
+    const { scene } = (window as any).textureTest;
+    scene.resizeObserver.disconnect();
+    scene.setLoadingView(true);
+    const land = (id: "miller" | "mann") =>
+      scene.enterFlight(id, world, () => {}, { kind: "ship", normal: tidalLandingPoint(id) });
+    await land("miller");
+    const distant = scene.flightModelById.get("mann");
+    if (!distant || distant.mapUniforms.detailMap.value) throw Error("需要尚未加载地表贴图的远星");
+    scene.leaveFlight();
+    await land("mann");
+    const field = scene.surfaceScene.terrainUniforms;
+    return { blend: field.groundMapBlend.value, ready: field.groundMapReady.value,
+      globe: distant.mapUniforms.mapReady.value, same: field.groundHorizonMap.value === distant.mapUniforms.detailMap.value,
+      pending: scene.mapFades.has(distant) };
+  });
+  expect(result).toEqual({ blend: 1, ready: 1, globe: 1, same: true, pending: false });
+});

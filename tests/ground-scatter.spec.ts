@@ -15,6 +15,7 @@ function field() {
     groundHorizonMap: { value: null },
     groundMapRotation: { value: new THREE.Matrix3() },
     groundMapReady: { value: 0 },
+    groundMapBlend: { value: 1 },
     groundNightFloor: { value: 0.015 },
   };
 }

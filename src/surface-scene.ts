@@ -293,6 +293,11 @@ export class SurfaceScene {
     if (!texture) fields.groundMapReady.value = 0;
     if (!cloudMap) fields.groundCloudMapReady.value = 0;
   }
+  get hasHorizonPhoto() {
+    const maps = this.terrainUniforms;
+    return !!(maps.groundHorizonMap.value || maps.groundHorizonCloudMap.value);
+  }
+
   /** Reuse a resident base image at entry without streaming or updating orbital models. */
   setHorizonMap(bodyId: string, texture: THREE.Texture | null, worldToSurfaceRotation: THREE.Matrix3,
       cloudMap: THREE.Texture | null = null, worldToCloudRotation = worldToSurfaceRotation,

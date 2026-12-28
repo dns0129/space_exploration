@@ -10,6 +10,7 @@ type Field = {
   groundHorizonMap: THREE.IUniform<THREE.Texture | null>;
   groundMapRotation: THREE.IUniform<THREE.Matrix3>;
   groundMapReady: THREE.IUniform<number>;
+  groundMapBlend: THREE.IUniform<number>;
   groundNightFloor: THREE.IUniform<number>;
 };
 
@@ -107,7 +108,7 @@ export class GroundScatter {
     mineral.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, uniforms, {
         scatterUp: this.radial, groundMapRotation: field.groundMapRotation, groundHorizonMap: field.groundHorizonMap,
-        groundMapReady: field.groundMapReady, groundNightFloor: field.groundNightFloor,
+        groundMapReady: field.groundMapReady, groundMapBlend: field.groundMapBlend, groundNightFloor: field.groundNightFloor,
       });
       shader.vertexShader = `uniform vec3 groundCamera; uniform float scatterStrength, scatterReach;\n` + shader.vertexShader.replace(
         "#include <begin_vertex>", `#include <begin_vertex>
@@ -118,12 +119,13 @@ export class GroundScatter {
         transformed.y -= (1.0 - exposed) * 1.19;`);
       shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
         uniform vec3 scatterUp; uniform mat3 groundMapRotation; uniform sampler2D groundHorizonMap;
-        uniform float groundMapReady, groundNightFloor;
+        uniform float groundMapReady, groundMapBlend, groundNightFloor;
         ${groundMapSampling}`)
         .replace("#include <color_fragment>", `#include <color_fragment>
-          if (groundMapReady > 0.5) {
+          float bedWeight = groundMapReady * groundMapBlend;
+          if (bedWeight > 0.0) {
             vec3 bed = sampleGroundMap(groundHorizonMap, groundMapRotation * scatterUp).rgb;
-            diffuseColor.rgb = mix(diffuseColor.rgb, bed, 0.15);
+            diffuseColor.rgb = mix(diffuseColor.rgb, bed, 0.15 * bedWeight);
           }`)
         .replace("#include <opaque_fragment>", `outgoingLight += diffuseColor.rgb * groundNightFloor;
           #include <opaque_fragment>`);
