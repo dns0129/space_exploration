@@ -16,14 +16,21 @@ export function prepareInlineImage(block) {
   } catch { /* Older browsers and restricted contexts can still use the data URI. */ }
 }
 
-export async function loadInlineImage(loader, block, file) {
+export async function loadInlineImage(loader, block, file, decode, signal) {
+  signal?.throwIfAborted();
   const uri = block?.textContent;
   if (!uri) throw new Error("离线贴图缺失 " + file);
   const image = block.voyagerImage;
   if (!image) return loader.loadAsync(uri);
+  if (decode) {
+    const texture = await decode(image);
+    if (texture) return texture;
+    signal?.throwIfAborted();
+  }
   try {
-    return await loader.loadAsync(uri);
+    return await loader.loadAsync(block.textContent);
   } catch {
+    signal?.throwIfAborted();
     // Some viewers can mint blob URLs but block image loads from them.
     // Restore this one file, leaving the other images compact.
     if (block.voyagerImage === image) {
@@ -46,6 +53,9 @@ export async function loadInlineImage(loader, block, file) {
         if (block.voyagerRecovery === recovery) delete block.voyagerRecovery;
       }
     }
+    // A quality switch can retire one caller while the others are still
+    // sharing a recovery read. Only active callers need the second decode.
+    signal?.throwIfAborted();
     return loader.loadAsync(block.textContent);
   }
 }

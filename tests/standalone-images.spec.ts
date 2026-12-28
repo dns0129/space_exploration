@@ -77,3 +77,40 @@ test("离线图片只转换一次，旧浏览器及拒绝本地图片地址时�
   expect(results.calls).toEqual(["data", "data", "blob", "blob", "blob", "blob", "data", "data", "data"]);
   for (const pixels of results.images) expect(pixels).toEqual([207, 118, 42, 255, 0, 0, 0, 0]);
 });
+
+test("离线图片回退时切换画质，取消者不再解码且保留其他调用方的读取", async ({ page }) => {
+  await page.goto("/site.html");
+  const result = await page.evaluate(async () => {
+    const { loadInlineImage } = await import("/scripts/standalone-images.mjs");
+    const image = new Blob(["image sample"], { type: "image/jpeg" });
+    const block = { voyagerImage: image, textContent: URL.createObjectURL(image) };
+    const early = new AbortController(), late = new AbortController();
+    let reads = 0, decodes = 0;
+    const original = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (file: Blob) {
+      ++reads;
+      late.abort();
+      return original.call(this, file);
+    };
+    try {
+      const loader = { async loadAsync(uri: string) {
+        if (uri.startsWith("blob:")) throw Error("blocked");
+        ++decodes;
+        return uri.startsWith("data:image/jpeg");
+      } };
+      const load = (signal?: AbortSignal) => loadInlineImage(loader, block, "image.jpg", undefined, signal)
+        .catch((e: Error) => e.name);
+      const first = load(early.signal);
+      early.abort();
+      const skipped = await first;
+      const before = reads;
+      const [cancelled, completed] = await Promise.all([load(late.signal), load()]);
+      return { before, reads, decodes, skipped, cancelled, completed };
+    } finally {
+      FileReader.prototype.readAsDataURL = original;
+      if (block.textContent.startsWith("blob:")) URL.revokeObjectURL(block.textContent);
+    }
+  });
+  expect(result).toEqual({ before: 0, reads: 1, decodes: 1,
+    skipped: "AbortError", cancelled: "AbortError", completed: true });
+});

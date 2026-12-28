@@ -2,6 +2,8 @@ import * as THREE from "three";
 import lowTextureManifest from "../shared/texture-variants.json";
 import { SURFACE_MAPS } from "./body-textures";
 import { textureWidth } from "./graphics-settings";
+import { decodeSurfaceBitmap } from "./surface-bitmap";
+import { loadTextureImage } from "./texture-source";
 import type { GraphicsSettings } from "./graphics-settings";
 import type { BodyId } from "./solar-system";
 
@@ -116,12 +118,25 @@ export class SceneTextures {
     if (this.disposed) throw new Error("场景已关闭");
   }
 
+  private loadImage(file: string, signal?: AbortSignal) {
+    const width = surfaceMapsByFile.get(file)?.width;
+    // Earth channels, panoramas, resized images and atlas discs retain
+    // their original orientation and HTML image processing.
+    const native = width === 8192 && this.maximumWidth >= width && typeof createImageBitmap === "function";
+    return loadTextureImage(this.loader, file, signal, native ? async source => {
+      await this.waitForWork(file, signal);
+      this.assertOpen();
+      signal?.throwIfAborted();
+      return decodeSurfaceBitmap(source, width, signal);
+    } : undefined);
+  }
+
   private async decode(file: string, signal?: AbortSignal) {
     this.assertOpen();
     signal?.throwIfAborted();
     // TextureLoader cannot cancel an in-flight image. Let the next quality
     // start immediately and dispose late responses before decode or upload.
-    const imageRequest = this.loader.loadAsync(`${import.meta.env.BASE_URL}textures/${file}`);
+    const imageRequest = this.loadImage(file, signal);
     const texture = signal ? await new Promise<THREE.Texture>((resolve, reject) => {
       const cancel = () => reject(signal.reason);
       signal.addEventListener("abort", cancel, { once: true });

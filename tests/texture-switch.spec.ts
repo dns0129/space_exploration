@@ -20,10 +20,10 @@ async function openScene(page: Page, quality: "standard" | "high" | "ultra" = "s
     const scene = new SolarScene(host, () => {}, (message: string) => { throw Error(message); });
     const cache = scene.textures;
     const disposed: string[] = [];
-    const load = cache.loader.loadAsync.bind(cache.loader);
-    cache.loader.loadAsync = async (url: string) => {
-      const texture = await load(url);
-      texture.addEventListener("dispose", () => disposed.push(url.split("/textures/")[1]));
+    const load = cache.loadImage.bind(cache);
+    cache.loadImage = async (file: string, signal?: AbortSignal) => {
+      const texture = await load(file, signal);
+      texture.addEventListener("dispose", () => disposed.push(file));
       return texture;
     };
     (window as any).textureTest = {
@@ -279,10 +279,10 @@ test("超清切换只加载当前画面的行星，星图不会重载旧航行�
     scene.flying = true;
 
     const requested: string[] = [];
-    const load = cache.loader.loadAsync.bind(cache.loader);
-    cache.loader.loadAsync = (url: string) => {
-      if (/miller|mann|edmunds/.test(url)) requested.push(url.split("/textures/")[1]);
-      return load(url);
+    const load = cache.loadImage.bind(cache);
+    cache.loadImage = (file: string, signal?: AbortSignal) => {
+      if (/miller|mann|edmunds/.test(file)) requested.push(file);
+      return load(file, signal);
     };
     const reload = async () => {
       await scene.reloadTextureQuality();
@@ -617,14 +617,14 @@ test("超清近观第三颗行星前释放最早一张 8K 贴图，立即返回�
     const key = (id: string) => id + "-8k.jpg";
     const loads: string[] = [];
     let previousFreedBeforeRequest = false;
-    const load = cache.loader.loadAsync.bind(cache.loader);
-    cache.loader.loadAsync = (url: string) => {
-      const match = url.match(/(miller|mann|edmunds)-(?:4|8)k[.]jpg$/);
+    const load = cache.loadImage.bind(cache);
+    cache.loadImage = (file: string, signal?: AbortSignal) => {
+      const match = file.match(/(miller|mann|edmunds)-(?:4|8)k[.]jpg$/);
       if (match) {
         loads.push(match[1]);
         if (match[1] === "edmunds") previousFreedBeforeRequest = !cache.surface(key("miller"));
       }
-      return load(url);
+      return load(file, signal);
     };
     const view = async (id: string) => {
       scene.setLoadingView(true);
@@ -670,7 +670,7 @@ test("迟到的旧图不会挤掉上一颗近观行星，直接降落按航行�
     scene.setLoadingView(true);
     scene.renderObservation = scene.renderFlightWorld = () => {};
     await scene.loadSpaceTextures();
-    const load = cache.loader.loadAsync.bind(cache.loader);
+    const load = cache.loadImage.bind(cache);
     const uploads: string[] = [];
     const init = scene.renderer.initTexture.bind(scene.renderer);
     scene.renderer.initTexture = (texture: any) => {
@@ -679,9 +679,9 @@ test("迟到的旧图不会挤掉上一颗近观行星，直接降落按航行�
     };
     let release!: () => void;
     const delay = new Promise<void>(resolve => { release = resolve; });
-    cache.loader.loadAsync = async (url: string) => {
-      if (url.includes("mann-")) await delay;
-      return load(url);
+    cache.loadImage = async (file: string, signal?: AbortSignal) => {
+      if (file.includes("mann-")) await delay;
+      return load(file, signal);
     };
     try {
       const pending = scene.touchSurfaceMap("mann").loading;
@@ -716,12 +716,12 @@ test("星图收到迟到的航行大图后，切回已缓存的近观行星仍�
     scene.setLoadingView(true);
     scene.renderObservation = () => {};
     await scene.loadSpaceTextures();
-    const load = cache.loader.loadAsync.bind(cache.loader);
+    const load = cache.loadImage.bind(cache);
     let release!: () => void;
     const delay = new Promise<void>(resolve => { release = resolve; });
-    cache.loader.loadAsync = async (url: string) => {
-      if (/\/mann-(4|8)k\.jpg$/.test(url)) await delay;
-      return load(url);
+    cache.loadImage = async (file: string, signal?: AbortSignal) => {
+      if (/mann-(4|8)k\.jpg$/.test(file)) await delay;
+      return load(file, signal);
     };
     try {
       const pending = scene.touchSurfaceMap("mann").loading;

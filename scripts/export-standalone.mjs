@@ -65,16 +65,15 @@ const result = await build({
           })();`),
           map: null,
         };
-        if (!id.endsWith("/src/scene-textures.ts")) return;
-        const location = "this.loader.loadAsync(`${import.meta.env.BASE_URL}textures/${file}`)";
-        if (!code.includes(location))
-          throw new Error("Texture loader changed; update the export adapter.");
+        if (!id.endsWith("/src/texture-source.ts")) return;
         embeddedTextureLoader = true;
         return {
           // Leave the images out of Vite's JS parser. Deferred modules run
           // after the parser has populated the inert data blocks below.
-          code: `${loadInlineImage}\n` + code.replaceAll(location,
-            `loadInlineImage(this.loader, document.getElementById("${texturePrefix}" + file), file)`),
+          code: `${loadInlineImage}
+            export function loadTextureImage(loader, file, signal, decode) {
+              return loadInlineImage(loader, document.getElementById("${texturePrefix}" + file), file, decode, signal);
+            }`,
           map: null,
         };
       },
