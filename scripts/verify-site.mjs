@@ -70,6 +70,81 @@ const server = createServer(async (req, res) => {
 await mkdir(output, { recursive: true });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
+
+async function verifySiteUpdate(page) {
+  const [first, latest] = ["f", "e", "d"].map(char => char.repeat(40))
+    .filter(sha => sha !== version.revision);
+  let published = first;
+  await page.route("**/version.json?*", route =>
+    route.fulfill({ json: { revision: published, builtAt: version.builtAt } }));
+  const banner = page.locator(".site-update");
+  const refresh = banner.locator("button");
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(async () => {
+    if (!(await banner.count())) await focus();
+    return banner.count();
+  }, { timeout: 30000 }).toBe(1);
+  await expect(banner).toContainText("新版本已上线");
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-mode", "flight");
+
+  // Another deployment completes while the player keeps flying. Do not
+  // navigate to the SHA captured when the invitation first appeared.
+  published = latest;
+  await Promise.all([
+    page.waitForURL(url => url.searchParams.get("build") === latest),
+    refresh.click(),
+  ]);
+  assert.equal(new URL(page.url()).searchParams.get("mode"), "flight");
+  await expect(page.locator("#canvas-host")).toHaveAttribute(
+    "data-mode", "flight", { timeout: 45000 },
+  );
+
+  // A stale document served under the new build URL already has the target
+  // SHA. Use the same watcher on the homepage to avoid another WebGL startup.
+  const stale = new URL(`${origin}${base}?build=${latest}&from=game#tidal-worlds`);
+  await page.goto(stale.href);
+  await expect(banner).toHaveCount(1);
+  // Finish lazy poster requests before disconnecting the browser.
+  await page.evaluate(() => Promise.all(Array.from(document.images, image => {
+    image.loading = "eager";
+    return image.decode();
+  })));
+  await page.context().setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await refresh.click();
+  await expect(refresh).toHaveText("重试刷新");
+  assert.equal(page.url(), stale.href);
+  const filter = page.locator('[data-group="black-hole"]');
+  await filter.evaluate(node => node.scrollIntoView({ block: "center" }));
+  await filter.click();
+  await expect(page.locator("[data-destination]:visible")).toHaveCount(4);
+
+  await page.context().setOffline(false);
+  await page.waitForFunction(() => navigator.onLine);
+  const [documentResponse] = await Promise.all([
+    page.waitForResponse(response =>
+      response.request().resourceType() === "document" &&
+      response.request().frame() === page.mainFrame()),
+    page.waitForURL(url => url.search !== stale.search, { waitUntil: "domcontentloaded" }),
+    refresh.click(),
+  ]);
+  assert.equal(documentResponse.status(), 200);
+  await expect(banner).toHaveCount(1);
+  const reloaded = new URL(page.url());
+  assert.notEqual(reloaded.search, stale.search);
+  assert.equal(reloaded.pathname, stale.pathname);
+  assert.equal(reloaded.hash, stale.hash);
+  for (const [key, value] of stale.searchParams)
+    assert.equal(reloaded.searchParams.get(key), value);
+
+  // This test server still serves the original bundle. A rollback should
+  // quietly remove the obsolete prompt without another navigation.
+  published = version.revision;
+  await focus();
+  await expect(banner).toHaveCount(0);
+  assert.equal(page.url(), reloaded.href);
+}
+
 const browser = await chromium.launch({
   executablePath:
     process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ||
@@ -357,35 +432,7 @@ try {
       .filter(path => path.startsWith(base + "textures/"));
     assert(routeTextures.some(path => path.includes("/mann-")), "The Mann route must load its own map");
     assert(!routeTextures.some(path => path.includes("/earth-")), "Direct landing must not preload Earth maps");
-    // A changed deployment offers refresh and leaves the current flight intact.
-    await page.route("**/version.json?*", (route) =>
-      route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          revision: "f".repeat(40),
-          builtAt: version.builtAt,
-        }),
-      }),
-    );
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect.poll(async () => page.evaluate(() => {
-      window.dispatchEvent(new Event("focus"));
-      return document.querySelector(".site-update")?.textContent ?? "";
-    }), { timeout: 30000 }).toContain("新版本已上线");
-    await expect(page.locator("#canvas-host")).toHaveAttribute(
-      "data-mode",
-      "flight",
-    );
-    const update = page.waitForURL(
-      (url) => url.searchParams.get("build") === "f".repeat(40),
-    );
-    await page.locator(".site-update button").click();
-    await update;
-    await expect(page.locator("#canvas-host")).toHaveAttribute(
-      "data-mode",
-      "flight",
-      { timeout: 45000 },
-    );
+    await verifySiteUpdate(page);
     assert(
       requests.every((url) => url.startsWith(origin + base) || url.startsWith(`blob:${origin}/`)),
       "All online assets must remain under the project base path",

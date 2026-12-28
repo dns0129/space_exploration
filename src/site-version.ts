@@ -2,11 +2,16 @@
 export function watchSiteVersion() {
   if (import.meta.env.VITE_PUBLIC_SITE !== "true") return;
   const revision = import.meta.env.VITE_SITE_REVISION;
-  let checking = false;
+  let checking: Promise<string | undefined> | undefined;
   let banner: HTMLElement | undefined;
-  const check = async () => {
-    if (document.hidden || checking || banner || !navigator.onLine) return;
-    checking = true;
+  const check = () => {
+    if (document.hidden || !navigator.onLine) return;
+    // Focus, visibility and a manual refresh can coincide. Share one request.
+    return checking ??= checkForUpdate().finally(() => {
+      checking = undefined;
+    });
+  };
+  async function checkForUpdate(): Promise<string | undefined> {
     try {
       const response = await fetch(
         `${import.meta.env.BASE_URL}version.json?t=${Date.now()}`,
@@ -16,13 +21,15 @@ export function watchSiteVersion() {
         },
       );
       if (!response.ok) return;
-      const current = await response.json();
-      if (
-        typeof current.revision !== "string" ||
-        !/^[a-f0-9]{40}$/.test(current.revision) ||
-        current.revision === revision
-      )
+      const latest = (await response.json())?.revision;
+      if (typeof latest !== "string" || !/^[a-f0-9]{40}$/.test(latest)) return;
+      if (latest === revision) {
+        // A rollback may have made this document current again.
+        banner?.remove();
+        banner = undefined;
         return;
+      }
+      if (banner) return latest;
       banner = document.createElement("aside");
       banner.className = "site-update";
       banner.setAttribute("role", "status");
@@ -33,18 +40,33 @@ export function watchSiteVersion() {
       const refresh = banner.querySelector("button")!;
       refresh.style.cssText =
         "padding:8px 13px;border:0;border-radius:4px;background:#dce89e;color:#161c10;font:inherit;cursor:pointer";
-      refresh.addEventListener("click", () => {
+      refresh.addEventListener("click", async () => {
+        // The pilot may have kept flying through several deployments. Never
+        // leave a working document until the current manifest is reachable.
+        refresh.disabled = true;
+        const target = await check();
+        refresh.disabled = false;
+        if (!refresh.isConnected || document.hidden) return;
+        if (!target || !navigator.onLine) {
+          refresh.textContent = "重试刷新";
+          return;
+        }
         const url = new URL(location.href);
-        url.searchParams.set("build", current.revision);
+        if (url.searchParams.get("build") === target) {
+          // A cached HTML response can lag behind its incoming build query.
+          // With a fragment the same URL would only navigate in-document.
+          url.searchParams.set("_voyagerRefresh", String(Date.now()));
+        } else {
+          url.searchParams.set("build", target);
+        }
         location.replace(url);
       });
       document.body.append(banner);
+      return latest;
     } catch {
       // The current game remains usable during a connection interruption.
-    } finally {
-      checking = false;
     }
-  };
+  }
   const timer = setInterval(() => void check(), 60_000);
   const visible = () => {
     if (!document.hidden) void check();
@@ -53,6 +75,7 @@ export function watchSiteVersion() {
     if (event.persisted) visible();
   };
   document.addEventListener("visibilitychange", visible);
+  window.addEventListener("online", visible);
   window.addEventListener("focus", visible);
   window.addEventListener("pageshow", restored);
   window.addEventListener("pagehide", event => {
@@ -60,6 +83,7 @@ export function watchSiteVersion() {
     if (event.persisted) return;
     clearInterval(timer);
     document.removeEventListener("visibilitychange", visible);
+    window.removeEventListener("online", visible);
     window.removeEventListener("focus", visible);
     window.removeEventListener("pageshow", restored);
   });
