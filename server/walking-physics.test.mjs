@@ -93,6 +93,11 @@ test("floating origin translates every rigid body and standalone collider withou
       const colliderVertices = candidate.vertices(), origin = candidate.translation();
       const renderVertices = physics.terrainPatch.vertices;
       const colliderIndices = candidate.indices(), renderIndices = physics.terrainPatch.indices;
+      // The JS shape may be reconstructed after the shift. It must expose
+      // collider-local coordinates, never the already translated patch.
+      assert.notEqual(candidate.shape.vertices.buffer, renderVertices.buffer);
+      assert.deepEqual(candidate.shape.vertices, colliderVertices);
+      assert.deepEqual(candidate.shape.indices, colliderIndices);
       for (let j = 0; j < colliderIndices.length; j++) {
         // Rapier may merge/reorder vertices while retaining triangle topology.
         const i = colliderIndices[j] * 3, r = renderIndices[j] * 3;

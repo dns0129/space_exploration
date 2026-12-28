@@ -162,7 +162,11 @@ export class WalkingPhysics {
     const center = new THREE.Vector3().fromArray(result.centerRadialM);
     if (this.terrainCollider) this.world.removeCollider(this.terrainCollider, false);
     this.terrainCollider = this.world.createCollider(RAPIER.ColliderDesc.trimesh(
-      new Float32Array(vertices), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES));
+      vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES));
+    // Rapier copied the mesh into WASM. Discard its JS descriptor so a later
+    // floating-origin shift can move the patch without altering the cached
+    // shape. A shape getter will rebuild collider-local data from WASM.
+    this.terrainCollider.clearShapeCache();
     this.terrainPatch = { vertices, indices, renderPositions: result.renderPositions, renderRadials: result.renderRadials,
       renderColors: result.renderColors, renderNormals: result.renderNormals, revision: ++this.patchRevision,
       centerLocalM: center.clone().sub(originRadialM), centerRadialM: center,
