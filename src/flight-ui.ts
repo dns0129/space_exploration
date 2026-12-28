@@ -962,7 +962,7 @@ export class FlightInterface {
   private positionTarget(stats: FlightTrackingStats) {
     const { width, height } = stats;
     const position = fitFlightTarget(stats.targetX * width / 100, stats.targetY * height / 100, stats.inView,
-      this.viewBounds ?? { left: 0, top: 0, right: width, bottom: height });
+      this.viewBounds ?? { left: 0, top: 0, right: width, bottom: height }, stats);
     this.marker.style.transform = `translate3d(${position.x}px, ${position.y}px, 0) translate(-50%, -50%)`;
     this.markerName.style.transform = `translate3d(${position.labelX}px, ${position.labelY}px, 0) translate(-50%, -50%)`;
   }

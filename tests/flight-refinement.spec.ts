@@ -5,14 +5,16 @@ import { dragEngineSlider, earthPosition, flightFixture, holdFlightInput, hudNum
 
 test("竖屏与横屏的返舱文字留在操控区之外，锁定框保持真实投影", () => {
   for (const [width, height, view] of [
+    [320, 480, { left: 0, right: 320, top: 195, bottom: 252 }],
+    [320, 500, { left: 0, right: 320, top: 195, bottom: 268 }],
     [320, 568, { left: 0, right: 320, top: 187, bottom: 340 }],
     [568, 320, { left: 149, right: 419, top: 49, bottom: 187 }],
     [1440, 960, { left: 275, right: 1150, top: 74, bottom: 840 }],
   ] as const) {
     for (const x of [width * 0.08, width / 2, width * 0.92]) {
-      for (const y of [height * 0.14, height / 2, height * 0.61, height * 0.86]) {
+      for (const y of [height * 0.14, (view.top + view.bottom) / 2, height / 2, height * 0.61, height * 0.86]) {
         for (const inView of [true, false]) {
-          const marker = fitFlightTarget(x, y, inView, view);
+          const marker = fitFlightTarget(x, y, inView, view, { width, height });
           if (inView) expect([marker.x, marker.y]).toEqual([x, y]);
           const cx = marker.x + marker.labelX, cy = marker.y + marker.labelY;
           // Include the largest 112 × 24 CSS caption and the arrow head.
@@ -20,7 +22,14 @@ test("竖屏与横屏的返舱文字留在操控区之外，锁定框保持真�
           expect(cx + 56).toBeLessThan(view.right);
           expect(cy - 12).toBeGreaterThan(view.top);
           expect(cy + 12).toBeLessThan(view.bottom);
-          if (!inView) expect(Math.abs(marker.labelY)).toBeGreaterThanOrEqual(33);
+          // Allow for the rotated 44 px diamond or the 28 px arrow backing.
+          const gap = Math.max(Math.abs(marker.labelX) - 56, Math.abs(marker.labelY) - 12);
+          expect(gap).toBeGreaterThan(inView ? 32 : 14);
+          if (!inView && width === 320 && height <= 500) {
+            expect(cy + 12).toBeLessThan(height / 2 - 4);
+            expect(Math.hypot(marker.x - width / 2, marker.y - height / 2)).toBeGreaterThan(20);
+          }
+          else if (!inView) expect(Math.abs(marker.labelY)).toBeGreaterThanOrEqual(33);
         }
       }
     }

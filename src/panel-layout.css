@@ -375,6 +375,14 @@
 .observatory .flight-marker.return-available span { color: #b8ffe1; border-color: #81edc47a; background: #092820df; }
 .observatory .flight-marker.return-available { opacity: 1; }
 .observatory .flight-marker.return-available.offscreen i { background: #9ef1c9; }
+/* A separate backing stays outside the rotating arrow's clip path on snow and water. */
+#flight-ui[data-exploration="walking"] .flight-marker.offscreen::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background: #07131bdf;
+}
 .observatory #flight-ui[data-landed="true"][data-exploration="ship"] .flight-crosshair { display: none; }
 .observatory #flight-marker[hidden] { display: none; }
 .flight-marker i { box-shadow: inset 0 0 2px #07131b80, 0 0 3px #07131b66; }

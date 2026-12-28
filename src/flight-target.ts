@@ -16,7 +16,8 @@ export interface FlightViewBounds {
 
 /** Keep the diamond on its true projection. Only offscreen arrows and the
  * caption get moved into the part of the view left free by the HUD. */
-export function fitFlightTarget(x: number, y: number, inView: boolean, view: FlightViewBounds) {
+export function fitFlightTarget(x: number, y: number, inView: boolean, view: FlightViewBounds,
+  viewport?: { width: number; height: number }) {
   const { left, right, top, bottom } = view;
   const halfWidth = Math.min(60, Math.max(0, (right - left) / 2));
   const halfHeight = Math.max(0, (bottom - top) / 2);
@@ -24,8 +25,29 @@ export function fitFlightTarget(x: number, y: number, inView: boolean, view: Fli
   const captionX = THREE.MathUtils.clamp(x, left + halfWidth, right - halfWidth);
   const markerX = inView ? x : captionX;
   const markerY = inView ? y : THREE.MathUtils.clamp(y, top + edge, bottom - edge);
-  // Count the marker radius, gap and half of the caption's line box.
-  const spacing = inView ? 22 + 13 + 12 : 9 + 13 + 12;
+  // The rotated 44 px diamond reaches 31.1 px from centre. The arrow
+  // sits on a 28 px disc. Reserve the full 112 × 24 px caption for both.
+  const radius = inView ? 32 : 14;
+  const clearance = radius + (inView ? 3 : 8);
+  const spacing = clearance + 12;
+  // In a short strip use one stable row for the edge arrows, clear of the
+  // central reticle. A projected diamond only needs it if neither side fits.
+  if ((!inView && halfHeight < edge + spacing) ||
+      (markerY - spacing < top + edge && markerY + spacing > bottom - edge)) {
+    const side = markerX - left < right - markerX ? 1 : -1;
+    const sideX = THREE.MathUtils.clamp(markerX + side * (clearance + 56), left + halfWidth, right - halfWidth);
+    if (Math.abs(sideX - markerX) > radius + 56) {
+      // The centre of a short, uneven opening need not be the reticle.
+      // Ease the offscreen arrow up as it approaches the centre line.
+      let arrowY = markerY;
+      if (!inView && viewport) {
+        const clearY = Math.max(top + edge, viewport.height / 2 - 24);
+        const away = THREE.MathUtils.smoothstep(Math.abs(markerX - viewport.width / 2), 24, 52);
+        arrowY = THREE.MathUtils.lerp(Math.min(markerY, clearY), markerY, away);
+      }
+      return { x: markerX, y: arrowY, labelX: sideX - markerX, labelY: top + edge - arrowY };
+    }
+  }
   const above = markerY > Math.min(top + (bottom - top) * 0.62, bottom - edge - spacing);
   const captionY = THREE.MathUtils.clamp(markerY + (above ? -spacing : spacing), top + edge, bottom - edge);
   return { x: markerX, y: markerY, labelX: captionX - markerX, labelY: captionY - markerY };
