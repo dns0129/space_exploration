@@ -72,6 +72,8 @@
   font-size: clamp(32px, 2.9vw, 48px); letter-spacing: 3px;
   font-weight: 500; margin: 0; line-height: 1.25; color: #f3f9ff; text-wrap: balance;
 }
+.map-headline { display: contents; }
+#map-profile { display: none; }
 .map-dossier .map-title small { display: block; font: 500 11px/1.5 "SFMono-Regular", Consolas, monospace; letter-spacing: 3px; color: var(--chart-muted); margin-top: 7px; }
 .map-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .map-tags span { font-size: 11px; padding: 4px 8px; border: var(--chart-border); border-radius: 4px; color: #b1ccdd; background: #8fb4d00a; }
@@ -248,6 +250,26 @@
   .map-utilities button { width: 30px; height: 30px; min-height: 30px; font-size: 17px; }
   .map-node-copy b { font-size: 11px; letter-spacing: .3px; line-height: 15px; }
 }
+@media (max-width: 760px) and (orientation: portrait), (max-height: 560px) and (orientation: landscape) {
+  /* Keep all three destinations' actions available as the card opens.
+     Short screens start with just the readings needed for a landing. */
+  .map-dossier:has(#map-land) .map-headline {
+    display: flex; align-items: center; justify-content: space-between; gap: 5px; order: -2;
+  }
+  #map-profile {
+    display: inline-flex; flex: none; align-items: center; gap: 3px; justify-content: center;
+    min-height: 36px; min-width: 64px; padding: 0 7px; border: var(--chart-border);
+    font-size: 12px; color: var(--chart-accent); border-radius: 7px; background: #152a3a;
+  }
+  #map-profile svg { width: 13px; height: 13px; transform: rotate(-90deg); }
+  #map-profile[aria-expanded="true"] svg { transform: rotate(90deg); }
+  .map-dossier:has(#map-land) .map-stats { order: -1; padding: 5px 0 7px; }
+  .map-summary:has(#map-profile[aria-expanded="false"]) .map-facts { display: none; }
+  .map-summary:has(#map-profile[aria-expanded="false"]) .map-description {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    font-size: 12px; line-height: 1.6; margin: 7px 0 0;
+  }
+}
 @media (max-width: 760px) and (orientation: portrait) {
   .map-vignette { background: linear-gradient(#060d17b8, transparent 25%, transparent 50%, #060d17f5 80%); }
   .map-dossier {
@@ -275,7 +297,10 @@
   .map-actions { display: flex; gap: 6px; padding-right: 0; }
   .map-actions > button { flex: 1; min-height: 38px; padding: 6px; font-size: 12px; }
   .map-actions > button:first-child { flex: 1.3; }
-  .map-actions:has(#map-land) { display: grid; }
+  .map-dossier:has(#map-land) { gap: 8px; padding: 9px 12px; }
+  .map-dossier:has(#map-profile[aria-expanded="true"]) { max-height: min(470px, calc(100% - 155px)); }
+  .map-actions:has(#map-land) #map-observe { flex: 1; }
+  .map-actions:has(#map-land) :is(svg, .map-action-name) { display: none; }
   .map-bottom { left: 12px; right: 12px; bottom: 10px; }
   .map-system-tabs { width: 100%; }
   .map-system-tabs button { flex: 1; padding: 6px; font-size: 12px; }
@@ -291,13 +316,34 @@
 @media (orientation: portrait) and (max-width: 760px) and (max-height: 790px) {
   .map-dossier { padding: 8px 10px; gap: 6px; }
   .map-dossier .map-title { font-size: 20px; }
-  .map-dossier:has(#map-land) .map-stats { order: -1; padding: 6px 0; }
-  .map-actions:has(#map-land) { display: flex; }
-  .map-actions:has(#map-land) #map-observe { flex: 1; }
-  .map-actions:has(#map-land) :is(svg,.map-action-name) { display: none; }
+  .map-summary:has(#map-profile[aria-expanded="false"]) .map-tags { display: none; }
+}
+@media (orientation: portrait) and (max-height: 670px) {
+  .map-summary:has(#map-profile[aria-expanded="false"]) .map-description { display: none; }
+  .map-dossier:has(#map-land) { padding: 6px 8px; gap: 5px; }
+  .map-dossier:has(#map-land) .map-stats { padding: 2px 0; gap: 8px; }
+}
+@media (orientation: landscape) and (max-height: 360px) {
+  .map-summary:has(#map-profile[aria-expanded="false"]) .map-description { display: none; }
 }
 @media (max-height: 560px) and (orientation: landscape) {
   .map-dossier { top: 53px; }
+  .map-dossier:has(#map-land) .map-summary { display: flex; flex-direction: column; }
+  .map-dossier:has(#map-land) .map-summary > * { flex: none; }
+  .map-dossier:has(#map-land) .map-title { font-size: 19px; letter-spacing: 1px; }
+  .map-dossier:has(#map-land) .map-title small { display: none; }
+  .map-dossier:has(#map-land) .map-stats { gap: 18px; }
+  .map-dossier:has(#map-land) .map-stats strong { font-size: 17px; }
+  .map-summary:has(#map-profile[aria-expanded="true"]) .map-facts {
+    order: -1; display: grid; grid-template-columns: 1fr 1fr; margin: 0;
+  }
+  .map-summary:has(#map-profile) .map-facts > div {
+    flex-direction: column; align-items: flex-start; gap: 2px; padding: 5px 0;
+  }
+  .map-summary:has(#map-profile) .map-facts dt { font-size: 10px; }
+  .map-summary:has(#map-profile) .map-description { order: 1; margin: 6px 0; line-height: 1.5; }
+  .map-summary:has(#map-profile) .map-tags { order: 2; margin: 0; }
+  .map-summary:has(#map-profile[aria-expanded="false"]) .map-tags { display: none; }
   .map-bottom { bottom: 8px; }
   .map-explore-hint, .map-scale-note { display: none; }
   .map-utilities { top: 50%; }
@@ -310,6 +356,9 @@
   .map-actions:has(#map-land) .map-primary { min-height: 31px; }
   .map-dossier { gap: 6px; }
   .map-eyebrow { display: none; }
+}
+@media (orientation: landscape) and (max-height: 412px) {
+  .map-summary:has(#map-profile[aria-expanded="true"]) .map-stats { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .star-map-shell *, .map-return { animation: none !important; transition: none !important; }

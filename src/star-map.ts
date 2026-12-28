@@ -70,6 +70,12 @@ export class StarMapInterface {
     this.dossier.addEventListener("click", event => {
       const target = (event.target as Element).closest<HTMLButtonElement>("button");
       if (target?.dataset.mapPick) this.choose({ body: target.dataset.mapPick as BodyId });
+      else if (target?.id === "map-profile") {
+        const expand = target.getAttribute("aria-expanded") !== "true";
+        target.setAttribute("aria-expanded", String(expand));
+        target.querySelector("span")!.textContent = expand ? "收起" : "资料";
+        this.dossier.querySelector(".map-summary")!.scrollTop = 0;
+      }
       else if (target?.id === "map-observe") this.observe(this.focused);
       else if (target?.id === "map-travel") this.travel(this.focused);
       else if (target?.id === "map-land") this.land?.(this.focused);
@@ -90,7 +96,7 @@ export class StarMapInterface {
     const activeTab = this.shell.querySelector<HTMLElement>('[data-map-system][aria-pressed="true"]');
     activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
     this.updateMotion();
-    this.saveHash();
+    this.saveHash(focused);
   }
 
   close() {
@@ -102,6 +108,12 @@ export class StarMapInterface {
   }
 
   back() {
+    const profile = this.dossier.querySelector<HTMLButtonElement>('#map-profile[aria-expanded="true"]');
+    if (profile?.offsetWidth) {
+      profile.click();
+      profile.focus({ preventScroll: true });
+      return;
+    }
     if (this.selection.parent) this.open({ group: this.selection.group });
     else if (!this.selection.galaxy) this.open({ group: this.selection.group, galaxy: true });
   }
@@ -112,6 +124,7 @@ export class StarMapInterface {
     else if (isMapStar(target.body) || target.body === this.selection.parent || this.selection.parent) {
       this.focused = target.body;
       this.render(target.body);
+      this.saveHash(target.body);
     } else this.open({ group: getSystemGroup(target.body), parent: target.body });
   }
 
@@ -171,9 +184,11 @@ export class StarMapInterface {
         <span>${item.id === "ceres" ? "谷神星" : item.name}</span><small>${kind}</small>${arrow}</button>`;
     }).join("");
     this.dossier.innerHTML = `
-      <div class="map-summary">
+      <div class="map-summary" id="map-summary">
         <p class="map-eyebrow"><i></i>${galaxy ? "INTERSTELLAR ATLAS / 星际图鉴" : parent ? "ORBITAL EXPLORER / 行星轨道" : "SYSTEM OVERVIEW / 星系概况"}</p>
-        <h2 class="map-title" aria-level="1">${title}<small>${english}</small></h2>
+        <div class="map-headline"><h2 class="map-title" aria-level="1">${title}<small>${english}</small></h2>
+          ${canLand ? `<button id="map-profile" aria-controls="map-summary" aria-expanded="false"><span>资料</span>${arrow}</button>` : ""}
+        </div>
         <div class="map-tags">${tags.map(tag => `<span>${tag}</span>`).join("")}</div>
         <p class="map-description">${description}</p>
         <div class="map-stats">${stats}</div>
@@ -203,9 +218,10 @@ export class StarMapInterface {
     this.getScene()?.mapView?.focusBody(this.focused);
   }
 
-  private saveHash() {
+  private saveHash(focused?: BodyId) {
     const params = new URLSearchParams({ map: this.selection.galaxy ? "galaxy" : this.selection.group });
     if (this.selection.parent) params.set("orbit", this.selection.parent);
+    if (focused && focused !== this.selection.parent) params.set("focus", focused);
     replaceGameRoute(`#${params}`);
   }
 }

@@ -330,6 +330,25 @@ try {
     await page.locator('#tidal-worlds [data-route="mann"]').click();
     await expect(page.locator("#star-map")).toHaveAttribute("data-parent", "mann", { timeout: 90000 });
     assert.equal(new URL(page.url()).searchParams.get("build"), version.revision);
+    if (mobile) {
+      const profile = page.locator("#map-profile");
+      await expect(page.locator(".map-stats")).toBeInViewport({ ratio: 1 });
+      await profile.tap();
+      await expect(page.locator(".map-facts")).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("#map-land")).toBeInViewport({ ratio: 1 });
+      await profile.tap();
+      await expect(profile).toHaveAttribute("aria-expanded", "false");
+      await page.locator(".header-tools [data-open-graphics]").tap();
+      const grid = page.locator("#graphics-options");
+      await expect(grid).toBeVisible();
+      if (await grid.evaluate(node => node.scrollHeight > node.clientHeight + 1)) {
+        await page.locator("#graphics-more").tap();
+        await expect.poll(() => grid.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+      }
+      await page.locator("#graphics-dialog .graphics-close").tap();
+      await expect(page.locator("#graphics-dialog")).toBeHidden();
+      await expect(page.locator("#star-map")).toHaveAttribute("data-parent", "mann");
+    }
     await verifyTidalLanding(page, "mann", { fromMap: true, reload: true });
     const restoredRoute = new URL(page.url());
     assert.equal(restoredRoute.searchParams.get("build"), version.revision);

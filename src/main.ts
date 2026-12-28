@@ -44,14 +44,20 @@ const icons: Record<string, string> = {
 const icon = (name: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const publicSite = import.meta.env.VITE_PUBLIC_SITE === "true";
-const readMapRoute = (): MapSelection | undefined => {
+const readMapRoute = (): (MapSelection & { focus?: BodyId }) | undefined => {
   const params = new URLSearchParams(location.hash.slice(1));
   const value = params.get("map");
   const group = MAP_SYSTEMS.find(system => system.id === value)?.id;
   if (!group && value !== "galaxy") return undefined;
   const orbit = params.get("orbit");
-  return { group: group ?? "solar", galaxy: value === "galaxy", parent: orbit && isBodyId(orbit)
-    && getSystemGroup(orbit) === group && !getBody(orbit).parentId ? orbit : undefined };
+  const parent = orbit && isBodyId(orbit) && getSystemGroup(orbit) === group
+    && !getBody(orbit).parentId ? orbit : undefined;
+  // A moon is selectable only inside its own planet's orbit. A system-wide
+  // focus must be a top-level object of that same system.
+  const focus = params.get("focus");
+  return { group: group ?? "solar", galaxy: value === "galaxy", parent,
+    focus: focus && isBodyId(focus) && getSystemGroup(focus) === group
+      && getBody(focus).parentId === parent ? focus : undefined };
 };
 const initialMapRoute = readMapRoute();
 
@@ -192,12 +198,16 @@ function landFromMap(id: BodyId) {
 }
 $("#return-star-map").addEventListener("click", () => {
   if (!state.ready || flight.active || starMap?.active) return;
+  returnToBodyMap();
+});
+
+function returnToBodyMap() {
   cancelPlacement();
   starMap?.open({
     group: getSystemGroup(state.body),
     parent: getBody(state.body).parentId ?? (starMap.selection.parent === state.body ? state.body : undefined),
   }, state.body);
-});
+}
 
 function updatePlacementControls() {
   const solid = surfaceProfile(state.body).solid;
@@ -749,11 +759,12 @@ document.addEventListener("keydown", (event) => {
     starMap.back();
     return;
   }
-  if (
-    event.target instanceof Element &&
-    event.target.closest("button, input, select, textarea, a, dialog")
-  )
-    return;
+  if (event.target instanceof Element) {
+    if (event.target.closest("input, select, textarea, a, dialog")) return;
+    // Retain native activation with Space/Enter. Zoom, reset and help must
+    // also work after a keyboard user has moved focus to a map button.
+    if (event.target.closest("button") && !(starMap?.active && ["r", "h", "+", "=", "-"].includes(event.key.toLowerCase()))) return;
+  }
   if (
     event.ctrlKey ||
     event.metaKey ||
@@ -793,7 +804,7 @@ window.addEventListener("hashchange", async () => {
   if (map) {
     cancelPlacement();
     if ((flight.active || !state.ready) && !await start(mapPrimary(map.group), true)) return;
-    if (state.ready) starMap?.open(map);
+    if (state.ready) starMap?.open(map, map.focus);
     return;
   }
   const id = readBodyHash();
@@ -848,8 +859,7 @@ $("#mode-observe").addEventListener("click", async () => {
   // belongs to the last close-up or flight until a destination is chosen.
   if (!state.ready || starMap?.active) return;
   if (flight.active && !await start(state.body, true)) return;
-  cancelPlacement();
-  if (state.ready) starMap?.open({ group: getSystemGroup(state.body), parent: getBody(state.body).parentId }, state.body);
+  if (state.ready) returnToBodyMap();
 });
 async function restoreRoute() {
   const map = readMapRoute();
@@ -862,7 +872,7 @@ async function restoreRoute() {
   if (flightRoute)
     $<HTMLButtonElement>("#mode-flight").click();
   else if (map || !observe)
-    starMap?.open(map ?? { group: getSystemGroup(state.body) });
+    starMap?.open(map ?? { group: getSystemGroup(state.body) }, map?.focus);
 }
 updatePause();
 watchSiteVersion();
