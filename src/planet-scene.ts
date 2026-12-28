@@ -31,7 +31,7 @@ import { HdrPipeline } from "./hdr-pipeline";
 import { publishAttribute, publishMetric, RenderMetrics } from "./render-metrics";
 import { lightingQuality } from "./lighting-quality";
 import { bridgeEarthState, Earthshine } from "./bridge-lighting";
-import { atmosphereStrength, tidalEntry } from "./atmosphere";
+import { atmosphereEntry, atmosphereStrength, cloudShell } from "./atmosphere";
 import { surfaceProfile, LANDING_CLEARANCE_KM } from "../shared/surface.mjs";
 import { projectFlightTarget } from "./flight-target";
 import type { FlightTargetStats } from "./flight-target";
@@ -969,8 +969,8 @@ export class SolarScene {
   }
 
   /** Only the shared globe can still be fading while orbital work is suspended. */
-  private tidalMapFade() {
-    if (!this.mapFades.size || !this.surfaceMapBody || this.dynamics?.systemId !== "black-hole") return;
+  private surfaceMapFade() {
+    if (!this.mapFades.size || !this.surfaceMapBody) return;
     const model = this.flightModelById.get(this.surfaceMapBody);
     return model && this.mapFades.has(model) ? model : undefined;
   }
@@ -1190,7 +1190,7 @@ export class SolarScene {
     );
     surface.rotation.y = -1.8;
     const clouds = new THREE.Mesh(
-      new THREE.SphereGeometry(1.0018, 256, 128),
+      new THREE.SphereGeometry(1 + cloudShell.earth, 256, 128),
       new THREE.ShaderMaterial({
         vertexShader: surfaceVertex,
         fragmentShader: earthCloudFragment,
@@ -1600,7 +1600,7 @@ export class SolarScene {
       // A still, paused scene only needs a new sample after an input, a
       // resource completion or a camera change. Zero marks pending HUD data.
       if (this.flightPaused && !this.bridgeView && this.stillSeconds > 0.4 && !this.flightFrameDirty
-        && !this.photoCapture && (this.renderPolicy.mode === "surface" ? !this.tidalMapFade()
+        && !this.photoCapture && (this.renderPolicy.mode === "surface" ? !this.surfaceMapFade()
           : !this.mapFades.size && !this.pendingSurfaceMaps.size)
         && this.flightMetrics > 0 && this.flightCameraQuiet()) {
         const earth = this.renderPolicy.mode === "space" && this.flightModelById.get("earth");
@@ -2223,16 +2223,16 @@ export class SolarScene {
       if (model.body.hostStarId === "gargantua") {
         for (const uniform of model.timeUniforms) uniform.value = ship.elapsed;
         if (model.orbitalCloudOpacity) model.orbitalCloudOpacity.value = localGlobe ? orbitalWeight : 1;
-        // The scene switch must not complete an in-progress fade. When the
-        // first image arrives here, fade it only over an already visible globe.
-        if (localGlobe && model.mapUniforms && model.surfaceMap) {
-          const map = this.textures.surface(model.surfaceMap.file);
-          if (map && model.mapUniforms.detailMap.value !== map) {
-            const fade = sawGlobe && !model.mapUniforms.detailMap.value;
-            setSurfaceMap(model, map, fade ? 0 : 1);
-            if (fade) this.mapFades.add(model);
-            else this.mapFades.delete(model);
-          }
+      }
+      // The scene switch must not complete an in-progress fade. When the
+      // first image arrives here, fade it only over an already visible globe.
+      if (localGlobe && model.mapUniforms && model.surfaceMap) {
+        const map = this.textures.surface(model.surfaceMap.file);
+        if (map && model.mapUniforms.detailMap.value !== map) {
+          const fade = sawGlobe && !model.mapUniforms.detailMap.value;
+          setSurfaceMap(model, map, fade ? 0 : 1);
+          if (fade) this.mapFades.add(model);
+          else this.mapFades.delete(model);
         }
       }
       this.configureModelLighting(model);
@@ -2285,8 +2285,11 @@ export class SolarScene {
     const earth = this.earthHighMaps ?? this.earthMaps;
     const texture = bodyId === "earth" ? earth?.[0]
       : this.textures.surface(map?.file);
-    this.surfaceScene.setHorizonMap(bodyId, texture ?? null, rotation,
-      bodyId === "earth" ? earth?.[3] ?? null : null, cloudRotation,
+    // The Venus image is the optically thick cloud deck. Its hidden ground
+    // uses the same ochre terrain during streaming and after the image arrives.
+    const clouds = bodyId === "earth" ? earth?.[3] : bodyId === "venus" ? texture : null;
+    this.surfaceScene.setHorizonMap(bodyId, bodyId === "venus" ? null : texture ?? null, rotation,
+      clouds ?? null, cloudRotation,
       new THREE.Vector3(...(map?.tint ?? [1, 1, 1])));
     this.surfaceMapBody = bodyId;
   }
@@ -2379,8 +2382,8 @@ export class SolarScene {
     // At the top of the atmosphere, retain the colour of the orbital surface
     // and its cloud silhouette behind the local terrain. Both cuts of the
     // altitude hysteresis see the same globe. No extra target or texture.
-    const orbitalWeight = mode === "surface" && ship.systemId === "black-hole" && environment.body.atmosphereKm
-      ? THREE.MathUtils.smoothstep(environment.altitudeKm / environment.body.atmosphereKm, tidalEntry.lower, tidalEntry.upper) : 0;
+    const orbitalWeight = mode === "surface" && environment.profile.solid && environment.body.atmosphereKm
+      ? THREE.MathUtils.smoothstep(environment.altitudeKm / environment.body.atmosphereKm, atmosphereEntry.lower, atmosphereEntry.upper) : 0;
     this.updateSpaceWorld(environment, mode === "surface", orbitalWeight);
     this.updateStellarSources(ship);
     // The local 24 m lander and the 10 km orbital representation share one
@@ -2502,7 +2505,7 @@ export class SolarScene {
       ? "地表探索：WASD 行走，Shift 奔跑，空格跳跃，方向键或拖动看向，E 返回飞船"
       : "自由驾驶飞船：W/S 推力，鼠标指向、方向键或触屏拖动转向，空格刹车");
     if (mode === "surface") {
-      const fade = this.tidalMapFade();
+      const fade = this.surfaceMapFade();
       if (fade) this.advanceMapFade(fade, delta);
       this.surfaceScene.update(ship, this.localRenderCamera, this.flightSun,
         this.walking ? this.walker : undefined, environment, this.stellarSamples, parked, orbitalWeight,

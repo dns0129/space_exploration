@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { ShipDynamics } from "../src/ship-dynamics";
 import { SurfaceScene } from "../src/surface-scene";
 import { tidalLandingPoint } from "../src/tidal-worlds";
-import { tidalEntry } from "../src/atmosphere";
+import { atmosphereEntry } from "../src/atmosphere";
 import { VisibleGround } from "../src/visible-ground";
 import type { WalkingDynamics } from "../src/walking-dynamics";
 import { buildWalkingTerrain, PATCH_HALF_EXTENT_M, terrainTopology } from "../src/walking-terrain";
@@ -170,7 +170,7 @@ test("冰谷着陆、攀升和上层大气交接共用一份裁剪几何，升�
   const renderer = { shadowMap: { type: THREE.PCFSoftShadowMap },
     render: () => { if (surface.group.visible) drawn = surface["horizon"]!.geometry; } } as unknown as THREE.WebGLRenderer;
   const fly = (altitudeKm: number) => {
-    const weight = THREE.MathUtils.smoothstep(altitudeKm / height, tidalEntry.lower, tidalEntry.upper);
+    const weight = THREE.MathUtils.smoothstep(altitudeKm / height, atmosphereEntry.lower, atmosphereEntry.upper);
     surface.update(ship, camera, sun, undefined, { ...env, altitudeKm, groundAltitudeKm: altitudeKm },
       undefined, false, weight);
     drawn = undefined;
@@ -178,7 +178,7 @@ test("冰谷着陆、攀升和上层大气交接共用一份裁剪几何，升�
     return drawn as THREE.BufferGeometry | undefined;
   };
   try {
-    const upper = tidalEntry.upper * height;
+    const upper = atmosphereEntry.upper * height;
     const clipped = fly(upper - .1);
     expect(clipped).toBeDefined();
     expect(clipped).not.toBe(surface["horizon"]!.geometry);

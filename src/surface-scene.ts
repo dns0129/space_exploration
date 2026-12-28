@@ -2,8 +2,8 @@ import * as THREE from "three";
 import type { ShipDynamics } from "./ship-dynamics";
 import type { BodyId } from "./solar-system";
 import type { WalkingDynamics } from "./walking-dynamics";
-import { atmosphereCloudProfile, atmosphereScattering, atmosphereStrength, groundAir, tidalEntry } from "./atmosphere";
-import { entryClouds, groundEntryClouds } from "./entry-clouds";
+import { atmosphereCloudProfile, atmosphereEntry, atmosphereScattering, atmosphereStrength, cloudShell, groundAir } from "./atmosphere";
+import { entryClouds, groundEntryClouds, projectedCloudMap } from "./entry-clouds";
 import { weatherShader, weatherVolume } from "./weather-volume";
 import { unitTerrainSampler } from "../shared/surface.mjs";
 import { METRES_PER_KILOMETRE } from "../shared/spatial-frame.mjs";
@@ -160,12 +160,14 @@ export class SurfaceScene {
     uniforms: { ...this.cloudUniforms, rotation: { value: new THREE.Matrix3() },
       sunColor: { value: new THREE.Color() }, color: { value: new THREE.Color() },
       height: { value: 160 }, strength: { value: 1.5 }, terrainClouds: { value: 0 }, diskHaze: { value: 0 },
+      preserveAlbedo: { value: 1 },
       aspect: { value: 1 }, fov: { value: 1 }, stellarDiskRadius: { value: 0 } },
     vertexShader: `varying vec2 screen; void main() { screen = uv * 2.0 - 1.0; gl_Position = vec4(position.xy, 1.0, 1.0); }`,
     fragmentShader: `
       ${stellarShader}
       uniform mat3 rotation; uniform vec3 sunColor, color;
-      uniform float height, strength, aspect, fov, stellarDiskRadius, terrainClouds, diskHaze; varying vec2 screen;
+      uniform float height, strength, aspect, fov, stellarDiskRadius, terrainClouds, diskHaze, preserveAlbedo;
+      varying vec2 screen;
       ${atmosphereScattering}
       ${weatherShader}
       ${entryClouds}
@@ -177,7 +179,6 @@ export class SurfaceScene {
         if (terrainClouds > 0.5 && dot(ray,up) < -horizonDip - 0.01) discard;
         // At grazing angles the last row of triangles can fall just below the
         // reference sphere. Use full extinction there, as on the terrain ray.
-        float preserveAlbedo = terrainClouds > 0.5 && cloudKind < 0.5 ? 0.0 : 1.0;
         vec4 atmosphere = scatterAirSegment(up, altitude, ray, radius, height,
           sun, color, strength, 1.0e12, preserveAlbedo);
         atmosphere.rgb *= lightTint * stellarEnergy * stellarVisibility;
@@ -314,9 +315,9 @@ export class SurfaceScene {
     uniforms.sunColor.value.copy(sunlight.color);
     const tidal = ship.systemId === "black-hole";
     uniforms.showSolarDisk.value = Number(!tidal);
-    // The distant shell tints the disk and high clouds. Keep that compositing
-    // order in space. Local mountains must still cover the sky and its haze.
-    this.sky.renderOrder = tidal && !local ? 2 : -20;
+    // The surface pass puts air in front of the disk and orbital cloud
+    // shells. Preserve that order when they move into the same scene.
+    this.sky.renderOrder = !local && (tidal || env.body.id in cloudShell) ? 2 : -20;
     const height = env.body.atmosphereKm ?? 1;
     const orbital = tidal && !local ? THREE.MathUtils.smoothstep(cameraAltitudeKm / height, 1.1, 3.8) : 0;
     uniforms.diskHaze.value = tidal ? 1 - orbital : 0;
@@ -345,6 +346,7 @@ export class SurfaceScene {
     const terrain = local ? uniforms.cloudKind.value : 0;
     const weather = atmosphereCloudProfile(env.body.id, env.body.atmosphereKm ?? 0);
     uniforms.terrainClouds.value = Number(local && env.profile.solid && weather.opacity > 0);
+    uniforms.preserveAlbedo.value = uniforms.terrainClouds.value && !terrain ? 0 : 1;
     const mist = uniforms.boundaryAir.value;
     if (terrain && env.groundAltitudeKm < 2) {
       const tint = uniforms.color.value;
@@ -446,11 +448,15 @@ export class SurfaceScene {
     const tidal = ship.systemId === "black-hole";
     // The sky still has to attenuate the part of the orbital globe showing
     // through the translucent terrain. Skip the near mesh at full altitude.
-    if (orbitalWeight > 0) this.skyMaterial.uniforms.terrainClouds.value = 0;
+    if (orbitalWeight > 0) {
+      const sky = this.skyMaterial.uniforms;
+      sky.terrainClouds.value = 0;
+      sky.preserveAlbedo.value = Math.max(sky.preserveAlbedo.value, orbitalWeight);
+    }
     if (orbitalWeight === 1) {
       // Avoid uploading the same grid on short oscillations at the upper edge.
       this.clipGround = this.clipGround && this.horizonBodyId === env.body.id
-        && env.altitudeKm < (env.body.atmosphereKm ?? 0) * tidalEntry.upper + 2;
+        && env.altitudeKm < (env.body.atmosphereKm ?? 0) * atmosphereEntry.upper + 2;
       this.group.visible = false;
       return;
     }
@@ -509,10 +515,10 @@ export class SurfaceScene {
     this.terrainUniforms.groundMapReady.value = Number(this.horizonMapBodyId === env.body.id && !!this.terrainUniforms.groundHorizonMap.value);
     this.terrainUniforms.groundCloudMapReady.value = Number(this.horizonMapBodyId === env.body.id && !!this.terrainUniforms.groundHorizonCloudMap.value);
     this.terrainUniforms.groundMapBlend.value = groundMapBlend;
-    this.terrainUniforms.groundCloudMapBlend.value = THREE.MathUtils.smoothstep(this.cloudUniforms.altitude.value, 18, 36);
-    if (tidal) this.terrainUniforms.groundCloudMapBlend.value =
-      THREE.MathUtils.smoothstep(this.cloudUniforms.altitude.value, 16 * this.cloudUniforms.cloudScale.value,
-        36 * this.cloudUniforms.cloudScale.value);
+    const cloudScale = this.cloudUniforms.cloudScale.value;
+    const cover = THREE.MathUtils.smoothstep(this.cloudUniforms.altitude.value,
+      (tidal ? 16 : 18) * cloudScale, 36 * cloudScale);
+    this.terrainUniforms.groundCloudMapBlend.value = env.body.id === "venus" ? cover * groundMapBlend : cover;
     const focus = (walker?.active ? walker.localPositionM : shipLocal).clone().sub(this.group.position);
     this.light.target.position.copy(focus);
     this.light.position.copy(focus).addScaledVector(sun, 150);
@@ -635,6 +641,10 @@ export class SurfaceScene {
       Object.assign(shader.uniforms, this.terrainUniforms);
       if (localClouds) Object.assign(shader.uniforms, this.cloudUniforms);
       if (airAtHorizon) {
+        const id = env.body.id;
+        const shell = id === "earth" || id === "venus" ? cloudShell[id] : 0;
+        shader.uniforms.cloudPhotoHeight = { value: radiusM * shell / METRES_PER_KILOMETRE };
+        shader.uniforms.opaqueCloudPhoto = { value: id === "venus" };
         shader.uniforms.airTint = this.skyMaterial.uniforms.color;
         shader.uniforms.airHeight = this.skyMaterial.uniforms.height;
         shader.uniforms.airStrength = this.skyMaterial.uniforms.strength;
@@ -662,7 +672,8 @@ export class SurfaceScene {
           ${entryClouds}` : ""}
         ${airAtHorizon ? `
           uniform vec3 airTint;
-          uniform float airHeight, airStrength;
+          uniform float airHeight, airStrength, cloudPhotoHeight;
+          uniform bool opaqueCloudPhoto;
           uniform int groundAtmosphereSteps;
           #define ATMOSPHERE_STEPS groundAtmosphereSteps
           ${atmosphereScattering}` : ""}
@@ -680,10 +691,7 @@ export class SurfaceScene {
             horizonPhoto = sampleGroundMap(groundHorizonMap, groundMapRotation * groundRadial).rgb * groundMapTint;
             diffuseColor.rgb = mix(diffuseColor.rgb, horizonPhoto, groundMapBlend);
           }
-          if (groundCloudMapReady * groundCloudMapBlend > 0.0) {
-            horizonCover = sampleGroundMap(groundHorizonCloudMap, groundCloudRotation * groundRadial).r * groundCloudMapBlend;
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.96, 1.0), horizonCover * 0.82);
-          }
+          ${airAtHorizon ? projectedCloudMap : ""}
           #if GROUND_KIND > 0
             if (groundCloudMapBlend > 0.001) {
               horizonCover = projectedWeatherCover(groundPosition - groundCamera, float(GROUND_KIND))

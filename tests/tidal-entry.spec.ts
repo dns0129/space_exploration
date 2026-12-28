@@ -11,7 +11,7 @@ test("暗渊大气层上下行共用一张行星图，云带和地表在交接�
     const { SolarScene } = await import("/src/planet-scene.ts");
     const { setSurfaceMap } = await import("/src/planet-models.ts");
     const { world } = await import("/shared/flight-state.mjs");
-    const { tidalEntry } = await import("/src/atmosphere.ts");
+    const { atmosphereEntry } = await import("/src/atmosphere.ts");
     const { tidalLandingPoint } = await import("/src/tidal-worlds.ts");
     const { graphicsPreset, writeGraphics } = await import("/src/graphics-settings.ts");
     writeGraphics(graphicsPreset("high"));
@@ -64,13 +64,13 @@ test("暗渊大气层上下行共用一张行星图，云带和地表在交接�
             sky: surface.sky.visible && !(model?.group.visible && model.layers.atmosphere.visible),
             error: gl.getError() };
         };
-        const middle = frame((tidalEntry.lower + tidalEntry.upper) / 2, 0);
+        const middle = frame((atmosphereEntry.lower + atmosphereEntry.upper) / 2, 0);
         const trimmed = surface.visibleGround.stats;
         const avoided = trimmed.original - trimmed.visible;
         // The mode change is at 1.1 H on ascent and H on descent. Check the
         // start and end of the blend as well so a flash cannot move inwards.
         const edges = [];
-        for (const h of [1.1, 1, tidalEntry.upper, tidalEntry.lower]) {
+        for (const h of [1.1, 1, atmosphereEntry.upper, atmosphereEntry.lower]) {
           const sign = h === 1.1 ? -1 : 1;
           const a = frame(h, sign * .0005), b = frame(h, -sign * .0005);
           let total = 0, changed = 0, lit = 0;

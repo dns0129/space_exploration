@@ -250,6 +250,27 @@ export const entryClouds = /* glsl */ `
   }
 `;
 
+/** The image fades in only once the camera is above the photographed cloud
+ * layer. Every visible terrain ray crosses it before reaching the ground.
+ * Preserve parallax and use the orbital UV orientation at that crossing. */
+export const projectedCloudMap = /* glsl */ `
+  if (groundCloudMapReady * groundCloudMapBlend > 0.0) {
+    float radial = radius + altitude;
+    vec3 ray = normalize(groundPosition - groundCamera);
+    float b = radial * dot(up, ray);
+    float c = (altitude - cloudPhotoHeight) * (2.0 * radius + altitude + cloudPhotoHeight);
+    float t = c / max(0.001, -b + sqrt(max(0.0, b * b - c)));
+    vec3 cloudRadial = up * radial + ray * t;
+    vec3 photo = sampleGroundMap(groundHorizonCloudMap, groundCloudRotation * cloudRadial).rgb;
+    if (opaqueCloudPhoto) {
+      diffuseColor.rgb = mix(diffuseColor.rgb, photo * groundMapTint, groundCloudMapBlend);
+    } else {
+      horizonCover = photo.r * groundCloudMapBlend;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.96, 1.0), horizonCover * 0.82);
+    }
+  }
+`;
+
 /** Runs before tone mapping on solid worlds with local weather. */
 export const groundEntryClouds = /* glsl */ `
   // A short camera-to-rock segment cannot reach the cloud base. Skip it

@@ -1,5 +1,8 @@
-/** Fraction of a tidal world's atmosphere height where globe and local ground overlap. */
-export const tidalEntry = { lower: 0.68, upper: 0.98 } as const;
+/** Fraction of atmospheric height where the orbital and local globes overlap. */
+export const atmosphereEntry = { lower: 0.68, upper: 0.98 } as const;
+
+/** Shell elevation as a fraction of the planet radius, shared by both views. */
+export const cloudShell = { earth: 0.0018, venus: 0.007 } as const;
 
 /** Optical density is deliberately broader than aerodynamic density for a readable entry transition. */
 export function atmosphereStrength(id: string) {

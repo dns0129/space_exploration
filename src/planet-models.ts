@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createStationModel } from "./orbital-structures";
-import { atmosphereScattering, atmosphereStrength } from "./atmosphere";
+import { atmosphereScattering, atmosphereStrength, cloudShell } from "./atmosphere";
 import { surfaceProfile } from "../shared/surface.mjs";
 import type { CelestialBody, Layer } from "./solar-system";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -822,7 +822,7 @@ export function createPlanetModel(
     group.add(clouds);
   } else if (body.id === "venus" || body.id === "neptune") {
     const clouds = new THREE.Mesh(
-      new THREE.SphereGeometry(1.007, 128, 96),
+      new THREE.SphereGeometry(body.id === "venus" ? 1 + cloudShell.venus : 1.007, 128, 96),
       new THREE.ShaderMaterial({
         vertexShader: modelVertex,
         fragmentShader: cloudsFragment,
