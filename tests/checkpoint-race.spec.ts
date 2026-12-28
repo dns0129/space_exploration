@@ -79,6 +79,31 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("另一个窗口更新本机进度后停止旧页面的自动保存，重进航行可重新读取", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const g = (window as any).game;
+    await g.launch("mann", 40);
+    g.save.click();
+    await g.drain();
+    await g.respond(true);
+    localStorage.setItem("voyager-flight-v1", JSON.stringify({ ...g.current, elapsed: 67 }));
+    g.advance(68);
+    await g.hud.save(true);
+    const blocked = [g.controls(), g.hud.autoSaveAllowed, g.local()];
+    const note = document.querySelector<HTMLElement>("#flight-save-note")!;
+    const message = note.hidden ? "" : note.textContent;
+    g.hud.stop(true);
+    await g.drain();
+    await g.launch("miller", 0);
+    await g.drain();
+    return { blocked, message, requests: g.requests, resumed: g.controls(), local: g.local() };
+  });
+  expect(result).toEqual({
+    blocked: [[true, true], false, [67, null]], message: expect.stringContaining("其他页面已更新存档"),
+    requests: [[40, false]], resumed: [false, false], local: [67, null],
+  });
+});
+
 test("保存期间不能恢复旧档，恢复准备失败后可重试", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const g = (window as any).game;

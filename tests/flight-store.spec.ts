@@ -161,6 +161,83 @@ async function seedCheckpoint(page: Page, id = "earth") {
   return saved;
 }
 
+test("跨页保存时旧的离页请求晚到也不能回滚曼恩星进度", async ({ page, context }) => {
+  const state = await seedCheckpoint(page, "mann");
+  const old = await page.evaluateHandle(async () => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const store = new FlightStore();
+    await store.connect();
+    await store.read();
+    return store;
+  });
+  // Simulate a keepalive that leaves the document but has not reached
+  // the service yet. Replay its real body and writer after page two saves.
+  const late = await old.evaluate(async (store, state) => {
+    const send = window.fetch;
+    let captured: { writer: string | null, body: string, keepalive: boolean } | undefined;
+    window.fetch = async (url, init) => {
+      if (url !== "/api/flight/save" || init?.method !== "POST") return send(url, init);
+      captured = { writer: new Headers(init.headers).get("X-Voyager-Writer"),
+        body: String(init.body), keepalive: !!init.keepalive };
+      return new Response(null, { status: 503 });
+    };
+    try {
+      await store.save({ ...state, elapsed: 53 }, true);
+      return captured!;
+    } finally { window.fetch = send; }
+  }, state);
+  expect(late.keepalive).toBe(true);
+  expect(late.writer).toBeTruthy();
+  const next = await context.newPage();
+  await next.goto("/api/world");
+  const committed = await next.evaluate(async () => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const store = new FlightStore();
+    await store.connect();
+    const checkpoint = await store.read();
+    // An earlier flight time may be an intentional restore. It must win.
+    return [checkpoint.elapsed, await store.save({ ...checkpoint, elapsed: 39 })];
+  });
+  expect(committed).toEqual([53, "server"]);
+  const replay = await page.request.post("/api/flight/save", {
+    headers: { "content-type": "application/json", "X-Voyager-Writer": late.writer! }, data: late.body,
+  });
+  expect(replay.status()).toBe(409);
+  expect(replay.headers()["x-voyager-conflict"]).toBe("writer");
+  await expect(old.evaluate((store, state) => store.save({ ...state, elapsed: 90 }, true), state))
+    .rejects.toThrow("其他页面已更新存档");
+  expect(await next.evaluate(() => [
+    JSON.parse(localStorage.getItem("voyager-flight-v1")!).elapsed,
+    localStorage.getItem("voyager-flight-pending-sync"),
+  ])).toEqual([39, null]);
+  expect((await (await page.request.get("/api/flight/save")).json()).state.elapsed).toBe(39);
+});
+
+test("服务端拒绝旧页面时撤回暂存，服务重启后保留最新本机进度", async ({ page }) => {
+  const state = await seedCheckpoint(page, "miller");
+  const result = await page.evaluate(async state => {
+    const { FlightStore } = await import("/src/flight-store.ts");
+    const store = new FlightStore();
+    await store.connect();
+    await store.read();
+    await store.save(state);
+    const key = "voyager-flight-v1", flag = "voyager-flight-pending-sync";
+    const native = window.fetch;
+    let cause = "writer";
+    window.fetch = async () => new Response(null, { status: 409, headers: { "X-Voyager-Conflict": cause } });
+    try {
+      const error = await store.save({ ...state, elapsed: 90 }).catch(error => error.message);
+      const rolledBack = [JSON.parse(localStorage.getItem(key)!).elapsed, localStorage.getItem(flag)];
+      cause = "restarted";
+      const next = await store.save({ ...state, elapsed: 92 });
+      return { error, rolledBack, next, final: JSON.parse(localStorage.getItem(key)!).elapsed,
+        pending: localStorage.getItem(flag) === localStorage.getItem(key) };
+    } finally { window.fetch = native; }
+  }, state);
+  expect(result).toEqual({ error: expect.stringContaining("其他页面"), rolledBack: [42, null],
+    next: "local", final: 92, pending: true });
+});
+
 test("断开外网仍可从本机运行的游戏服务器读写曼恩星存档", async ({ page }) => {
   const checkpoint = await seedCheckpoint(page, "mann");
   const result = await page.evaluate(async () => {

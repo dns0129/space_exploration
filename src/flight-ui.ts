@@ -1,5 +1,5 @@
 import type { RenderQuality } from "./earth-detail";
-import { FlightStore } from "./flight-store";
+import { FlightSaveConflict, FlightStore } from "./flight-store";
 import { positionPauseButton } from "./panel-layout";
 import { fitFlightTarget, type FlightViewBounds } from "./flight-target";
 import { BOARD_DISTANCE_M } from "./walking-dynamics";
@@ -71,6 +71,7 @@ export class FlightInterface {
   private generation = 0;
   private checkpointAction?: "save" | "restore";
   private autoSaveAllowed = false;
+  private saveConflict = false;
   private lastAutoElapsed = 0;
   private timer?: ReturnType<typeof setInterval>;
   private marker!: HTMLElement;
@@ -352,7 +353,7 @@ export class FlightInterface {
         void this.save(true);
     }, 1000);
     void checkpoint.then(result => {
-      if (this.generation !== version || this.autoSaveAllowed) return;
+      if (this.generation !== version || this.autoSaveAllowed || this.saveConflict) return;
       if (!result) {
         $("#flight-storage").textContent = "未能读取存档";
         this.setSaveStatus("failed");
@@ -425,7 +426,7 @@ export class FlightInterface {
   }
   private setCheckpointAction(action?: "save" | "restore") {
     this.checkpointAction = action;
-    $<HTMLButtonElement>("#flight-save").disabled = !!action;
+    $<HTMLButtonElement>("#flight-save").disabled = !!action || this.saveConflict;
     this.syncResume();
   }
   private syncResume() {
@@ -646,24 +647,27 @@ export class FlightInterface {
       this.sync();
     }
   }
-  private setSaveStatus(status: "loading" | "ready" | "protected" | "failed") {
+  private setSaveStatus(status: "loading" | "ready" | "protected" | "failed" | "conflict") {
     this.autoSaveAllowed = status === "ready";
+    this.saveConflict = status === "conflict";
     reading(".flight-save-info small", {
       loading: "读取存档后开启自动保存",
       ready: "每 20 秒自动保存",
       protected: "恢复旧档或手动保存后开启自动保存",
       failed: "重新进入可重试，手动保存将建立新档",
+      conflict: "返回星图后重新进入航行可读取最新进度",
     }[status]);
     // Small screens and TERRA omit the storage instrument. Keep warnings
     // with the save buttons, clear of the camera and landing controls.
     const note = $("#flight-save-note");
-    note.hidden = status !== "protected" && status !== "failed";
-    note.textContent = status === "protected" ? "自动保存已暂停。手动保存会覆盖旧档。"
+    note.hidden = status === "ready" || status === "loading";
+    note.textContent = status === "conflict" ? "其他页面已更新存档。保存已暂停，请返回星图后重新进入航行。"
+      : status === "protected" ? "自动保存已暂停。手动保存会覆盖旧档。"
       : status === "failed" ? "读档失败，自动保存已暂停。重新进入可重试。" : "";
   }
   private async save(automatic: boolean) {
     const state = this.scene?.flightState();
-    if (!state || !this.active || this.checkpointAction) return;
+    if (!state || !this.active || this.checkpointAction || this.saveConflict) return;
     const generation = this.generation;
     this.setCheckpointAction("save");
     reading("#flight-storage", "正在保存…");
@@ -678,7 +682,11 @@ export class FlightInterface {
       if (!automatic) this.notify("航行状态已保存");
     } catch (error) {
       if (generation === this.generation) {
-        reading("#flight-storage", "保存失败");
+        if (error instanceof FlightSaveConflict) {
+          this.saved = null;
+          this.setSaveStatus("conflict");
+          reading("#flight-storage", "存档已在别处更新");
+        } else reading("#flight-storage", "保存失败");
         this.notify(
           error instanceof Error ? error.message : "航行存档未能保存，请重试",
         );

@@ -102,6 +102,106 @@ test("flight saves persist across server restart and remain private to the pilot
     saved,
   );
 });
+async function saveClient(url, cookie) {
+  const path = url + "/api/flight/save";
+  if (!cookie) {
+    const response = await fetch(path);
+    assert.deepEqual(await response.json(), { state: null });
+    cookie = response.headers.get("set-cookie").split(";")[0];
+  }
+  return {
+    cookie,
+    async connect() {
+      const response = await fetch(url + "/api/world", { headers: { cookie } });
+      assert.equal(response.status, 200);
+      await response.arrayBuffer();
+      const writer = response.headers.get("x-voyager-writer");
+      assert.match(writer, /^[a-f0-9-]{36}\.[1-9]\d*$/);
+      return writer;
+    },
+    async read() {
+      return (await fetch(path, { headers: { cookie } })).json();
+    },
+    async post(writer, elapsed) {
+      const headers = { cookie, "content-type": "application/json" };
+      if (writer !== undefined) headers["X-Voyager-Writer"] = writer;
+      const response = await fetch(path, {
+        method: "POST", headers, body: JSON.stringify({ ...state(), elapsed }),
+      });
+      await response.arrayBuffer();
+      return response;
+    },
+  };
+}
+function expectWriterConflict(response, reason = "writer") {
+  assert.equal(response.status, 409);
+  assert.equal(response.headers.get("x-voyager-conflict"), reason);
+}
+
+test("only a committed newer save blocks late requests from an older page of the same pilot", async t => {
+  const { url } = await fixture(t);
+  const pilot = await saveClient(url);
+  const first = await pilot.connect(), second = await pilot.connect();
+  const [instance, connection] = first.split(".");
+  assert.equal(second, `${instance}.${Number(connection) + 1}`);
+  assert.equal((await pilot.post(first + ".9", 35)).status, 200);
+  assert.equal((await pilot.post(second + ".1", -1)).status, 400);
+  assert.equal((await pilot.post(first + ".10", 36)).status, 200);
+  expectWriterConflict(await pilot.post(first + ".9", 35));
+  // A new voyage may have less elapsed time and a lower revision.
+  assert.equal((await pilot.post(second + ".1", 3)).status, 200);
+  const saved = await pilot.read();
+  assert.deepEqual(saved, { state: { ...state(), elapsed: 3 }, savedAt: saved.savedAt });
+  expectWriterConflict(await pilot.post(first + ".11", 37));
+  expectWriterConflict(await pilot.post(second + ".1", 42));
+  assert.deepEqual(await pilot.read(), saved);
+  const other = await saveClient(url);
+  assert.equal((await other.post(first + ".1", 50)).status, 200);
+  assert.equal((await other.read()).state.elapsed, 50);
+  assert.deepEqual(await pilot.read(), saved);
+});
+
+test("a concurrent duplicate commits once and legacy saves preserve the last writer", async t => {
+  const { url } = await fixture(t);
+  const pilot = await saveClient(url);
+  assert.equal((await pilot.post(undefined, 12)).status, 200);
+  const writer = await pilot.connect();
+  const results = await Promise.all([pilot.post(writer + ".1", 13), pilot.post(writer + ".1", 14)]);
+  const accepted = results.findIndex(result => result.status === 200);
+  assert.notEqual(accepted, -1);
+  expectWriterConflict(results[1 - accepted]);
+  assert.equal((await pilot.read()).state.elapsed, 13 + accepted);
+  assert.equal((await pilot.post(undefined, 15)).status, 200);
+  expectWriterConflict(await pilot.post(writer + ".1", 16));
+  assert.equal((await pilot.read()).state.elapsed, 15);
+  assert.equal((await pilot.post(writer + ".2", 17)).status, 200);
+});
+
+test("a restarted server preserves progress and accepts only its own valid writer headers", async t => {
+  const f = await fixture(t);
+  const old = await saveClient(f.url);
+  const stale = await old.connect();
+  assert.equal((await old.post(stale + ".8", 20)).status, 200);
+  await new Promise(resolve => f.server.close(resolve));
+  const server = createVoyagerServer({ staticRoot: f.staticRoot, dataDir: f.dataDir });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const pilot = await saveClient(`http://127.0.0.1:${server.address().port}`, old.cookie);
+  const writer = await pilot.connect();
+  expectWriterConflict(await pilot.post(stale + ".9", 21), "restarted");
+  for (const invalid of [writer, writer + ".0", writer + ".1.2", writer + ".9007199254740992"])
+    assert.equal((await pilot.post(invalid, 22)).status, 400);
+  expectWriterConflict(await pilot.post(writer.split(".")[0] + ".999.1", 23));
+  assert.equal((await pilot.read()).state.elapsed, 20);
+  assert.equal((await pilot.post(writer + ".1", 24)).status, 200);
+  expectWriterConflict(await pilot.post(stale + ".10", 25), "restarted");
+  assert.equal((await pilot.read()).state.elapsed, 24);
+  await writeFile(join(f.dataDir, old.cookie.split("=")[1] + ".json"), "{");
+  assert.deepEqual(await pilot.read(), { state: null });
+  assert.equal((await pilot.post(writer + ".2", 26)).status, 200);
+  assert.equal((await pilot.read()).state.elapsed, 26);
+});
+
 test("backend preserves a Proxima coordinate frame and rejects unknown systems", async (t) => {
   const { url } = await fixture(t);
   const cookie = (await fetch(url + "/api/flight/save")).headers.get("set-cookie").split(";")[0];

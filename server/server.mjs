@@ -21,6 +21,27 @@ const mime = {
 };
 const sessionPattern =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+async function readCheckpoint(path) {
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return;
+    throw error;
+  }
+}
+
+function parseWriter(value) {
+  if (typeof value !== "string") return;
+  const [instance, page, save] = value.split(".");
+  const connection = Number(page), revision = Number(save);
+  if (!sessionPattern.test(instance)
+    || !Number.isSafeInteger(connection) || connection < 1
+    || !Number.isSafeInteger(revision) || revision < 1
+    || value !== `${instance}.${connection}.${revision}`) return;
+  return { value, instance, connection, revision };
+}
+
 export function createVoyagerServer({
   staticRoot = resolve(project, "dist"),
   dataDir = resolve(project, "data"),
@@ -28,6 +49,8 @@ export function createVoyagerServer({
   serveOnlyIndex = false,
 } = {}) {
   const writes = new Map();
+  const instance = randomUUID();
+  let connections = 0;
   const json = (res, status, data) => {
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
@@ -35,6 +58,10 @@ export function createVoyagerServer({
       "X-Content-Type-Options": "nosniff",
     });
     res.end(JSON.stringify(data));
+  };
+  const conflict = (res, reason) => {
+    res.setHeader("X-Voyager-Conflict", reason);
+    return json(res, 409, { error: "Stale save writer" });
   };
   const session = (req, res) => {
     let id = (req.headers.cookie ?? "")
@@ -57,8 +84,10 @@ export function createVoyagerServer({
       if (url.pathname.startsWith("/api/")) {
         if (url.pathname === "/api/health" && req.method === "GET")
           return json(res, 200, { status: "ok", version: world.version });
-        if (url.pathname === "/api/world" && req.method === "GET")
+        if (url.pathname === "/api/world" && req.method === "GET") {
+          res.setHeader("X-Voyager-Writer", `${instance}.${++connections}`);
           return json(res, 200, world);
+        }
         if (url.pathname === "/api/flight/save") {
           if (!["GET", "POST"].includes(req.method))
             return json(res, 405, { error: "Method not allowed" });
@@ -79,19 +108,9 @@ export function createVoyagerServer({
             path = resolve(dataDir, `${id}.json`);
           if (req.method === "GET") {
             await writes.get(id);
-            try {
-              const saved = JSON.parse(await readFile(path, "utf8"));
-              const state = validateFlightState(saved.state);
-              return json(
-                res,
-                200,
-                state ? { state, savedAt: saved.savedAt } : { state: null },
-              );
-            } catch (error) {
-              if (error.code === "ENOENT" || error instanceof SyntaxError)
-                return json(res, 200, { state: null });
-              throw error;
-            }
+            const saved = await readCheckpoint(path);
+            const state = validateFlightState(saved?.state);
+            return json(res, 200, state ? { state, savedAt: saved.savedAt } : { state: null });
           }
           const chunks = [];
           let size = 0,
@@ -110,24 +129,41 @@ export function createVoyagerServer({
           }
           const state = validateFlightState(value);
           if (!state) return json(res, 400, { error: "Invalid flight state" });
-          const savedAt = new Date().toISOString();
+          const header = req.headers["x-voyager-writer"];
+          const writer = parseWriter(header);
+          if (header !== undefined && !writer)
+            return json(res, 400, { error: "Invalid save writer" });
+          if (writer && writer.instance !== instance) return conflict(res, "restarted");
+          if (writer && writer.connection > connections) return conflict(res, "writer");
           const pending = (writes.get(id) ?? Promise.resolve())
             .catch(() => {})
             .then(async () => {
+              // Compare inside the session queue. An older page's keepalive
+              // may arrive after a newer save has already been acknowledged.
+              const previous = parseWriter((await readCheckpoint(path))?.writer);
+              if (writer && previous?.instance === instance &&
+                (writer.connection < previous.connection ||
+                  (writer.connection === previous.connection && writer.revision <= previous.revision)))
+                return null;
+              // Legacy clients can still save without resetting the ordering.
+              const savedAt = new Date().toISOString();
+              const record = { state, savedAt, writer: writer?.value ?? previous?.value };
               await mkdir(dataDir, { recursive: true });
               const temporary = resolve(dataDir, `${id}.${randomUUID()}.tmp`);
-              await writeFile(temporary, JSON.stringify({ state, savedAt }), {
+              await writeFile(temporary, JSON.stringify(record), {
                 mode: 0o600,
               });
               await rename(temporary, path);
+              return savedAt;
             });
           writes.set(id, pending);
           try {
-            await pending;
+            const savedAt = await pending;
+            if (!savedAt) return conflict(res, "writer");
+            return json(res, 200, { savedAt });
           } finally {
             if (writes.get(id) === pending) writes.delete(id);
           }
-          return json(res, 200, { savedAt });
         }
         return json(res, 404, { error: "API not found" });
       }

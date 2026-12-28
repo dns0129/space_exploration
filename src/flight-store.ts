@@ -13,12 +13,17 @@ async function prepareSavedTerrain(value: unknown) {
 const key = "voyager-flight-v1";
 const pendingKey = "voyager-flight-pending-sync";
 
+export class FlightSaveConflict extends Error {
+  constructor() { super("其他页面已更新存档，请返回星图后重新进入航行。"); }
+}
+
 type Checkpoint = {
   state: FlightState;
   serialized: string;
   local: boolean;
   acknowledged: boolean;
   previous?: string | null;
+  previousMarker?: string | null;
 };
 
 async function readLocalCheckpoint(raw: string): Promise<FlightState> {
@@ -96,27 +101,35 @@ export class FlightStore {
   private writes: Promise<void> = Promise.resolve();
   private lastAcknowledged?: string;
   private connection = 0;
+  private writer?: string;
+  private localSnapshot?: string | null;
   private revision = 0;
   private localRevision = 0;
-  private staged?: Promise<Checkpoint | undefined>;
+  private staged?: Promise<Checkpoint | "conflict" | undefined>;
   async connect(): Promise<WorldConfig> {
     const connection = ++this.connection;
     this.online = false;
     this.serverUnconfirmed = false;
     this.lastAcknowledged = undefined;
+    this.writer = undefined;
+    this.localSnapshot = undefined;
     if (import.meta.env.VITE_PUBLIC_SITE === "true" || !["http:", "https:"].includes(location.protocol))
       return world;
     this.serverUnconfirmed = true;
     if (!canTryServer()) return world;
     try {
-      const config = await fetchWithDeadline(
+      const result = await fetchWithDeadline(
         "/api/world", 2500,
-        (response) => response.ok ? response.json() : null,
+        async response => response.ok ? {
+          config: await response.json(),
+          writer: response.headers?.get("X-Voyager-Writer") ?? undefined,
+        } : null,
       );
-      if (connection === this.connection && JSON.stringify(config) === JSON.stringify(world)) {
+      if (connection === this.connection && result && JSON.stringify(result.config) === JSON.stringify(world)) {
+        this.writer = result.writer;
         this.online = true;
         this.serverUnconfirmed = false;
-        return config;
+        return result.config;
       }
     } catch {
       /* Offline navigation keeps the local world. */
@@ -129,7 +142,11 @@ export class FlightStore {
     // the network or pull an older checkpoint over the local exit snapshot.
     if (this.staged) {
       const latest = await this.staged;
-      if (latest?.local) return latest.state;
+      if (latest === "conflict") throw new FlightSaveConflict();
+      if (latest?.local) {
+        this.localSnapshot = latest.serialized;
+        return latest.state;
+      }
       await this.writes;
     }
     let readError = this.serverUnconfirmed;
@@ -143,6 +160,7 @@ export class FlightStore {
     let pendingRaw: string | undefined;
     try {
       const local = localStorage.getItem(key);
+      this.localSnapshot = local;
       if (local !== null && localStorage.getItem(pendingKey) === local) pendingRaw = local;
     } catch { /* Storage may be unavailable; retain the server path. */ }
     // Once a pending checkpoint is identified, a missing terrain file or
@@ -187,14 +205,18 @@ export class FlightStore {
   }
   save(state: FlightState, leavingPage = false): Promise<"server" | "local"> {
     const revision = ++this.revision, connection = this.connection;
+    // Bind the request before it joins the queue. Reopening flight can
+    // establish another connection before a pagehide write gets dispatched.
+    const writer = this.writer && `${this.writer}.${revision}`;
     const send = this.online && canTryServer();
     // Stage live checkpoints now, even during pagehide. Queue only the
     // server writes so a previous POST cannot delay local persistence.
     const staged = this.staged = this.stage(state, revision, leavingPage).catch(() => undefined);
     const writing = this.writes.then(async () => {
       const copy = await staged;
+      if (copy === "conflict") throw new FlightSaveConflict();
       if (!copy) throw new Error("无法验证航行存档");
-      return this.write(copy, leavingPage, send, connection, revision);
+      return this.write(copy, leavingPage, send, connection, revision, writer);
     });
     const finish = () => {
       if (this.staged === staged) this.staged = undefined;
@@ -202,7 +224,7 @@ export class FlightStore {
     this.writes = writing.then(finish, finish);
     return writing;
   }
-  private async stage(state: FlightState, revision: number, leavingPage: boolean): Promise<Checkpoint | undefined> {
+  private async stage(state: FlightState, revision: number, leavingPage: boolean): Promise<Checkpoint | "conflict" | undefined> {
     let safe;
     try {
       // Active flights already have their terrain. Only imported checkpoints
@@ -213,11 +235,14 @@ export class FlightStore {
       safe = validateFlightState(state);
     }
     if (!safe || revision < this.localRevision) return;
-    let local = false, previous: string | null | undefined;
+    let local = false, previous: string | null | undefined, previousMarker: string | null | undefined;
     const serialized = JSON.stringify(safe);
     try {
       previous = localStorage.getItem(key);
-      const marker = localStorage.getItem(pendingKey);
+      // The primary may have been replaced by another open tab. Protect it
+      // synchronously, even on static pages that have no save API.
+      if (this.localSnapshot !== undefined && this.localSnapshot !== previous) return "conflict";
+      const marker = previousMarker = localStorage.getItem(pendingKey);
       // A paused reload of an acknowledged checkpoint has no new progress.
       // A redundant POST at pagehide could leave a false pending-sync flag.
       if (leavingPage && this.online && this.lastAcknowledged === serialized
@@ -226,29 +251,46 @@ export class FlightStore {
         return { state: safe, serialized, local: true, acknowledged: true };
       }
       stageLocal(serialized, previous, marker);
+      this.localSnapshot = serialized;
       this.localRevision = revision;
       local = true;
     } catch {
       /* Server storage can still succeed. */
     }
-    return { state: safe, serialized, local, acknowledged: false, previous };
+    return { state: safe, serialized, local, acknowledged: false, previous, previousMarker };
   }
   private async write(copy: Checkpoint, leavingPage: boolean, send: boolean,
-    connection: number, revision: number): Promise<"server" | "local"> {
+    connection: number, revision: number, writer?: string): Promise<"server" | "local"> {
     const { serialized, local, acknowledged, previous } = copy;
     if (acknowledged) return "server";
     if (send)
       try {
         const saved = await fetchWithDeadline(
           "/api/flight/save", 4000,
-          (response) => response.ok,
+          response => response.status === 409 && response.headers?.get("X-Voyager-Conflict") === "writer"
+            ? "conflict" as const : response.ok,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(writer && { "X-Voyager-Writer": writer }) },
             keepalive: leavingPage,
             body: serialized,
           },
         );
+        if (saved === "conflict") {
+          // Roll back this tentative copy only if it still owns both slots.
+          // An acknowledgement arriving after a newer edit must not undo it.
+          try {
+            if (local && previous !== undefined && revision === this.localRevision &&
+                localStorage.getItem(key) === serialized && localStorage.getItem(pendingKey) === serialized) {
+              if (copy.previousMarker == null) localStorage.removeItem(pendingKey);
+              else localStorage.setItem(pendingKey, copy.previousMarker);
+              if (previous === null) localStorage.removeItem(key);
+              else localStorage.setItem(key, previous);
+              if (connection === this.connection) this.localSnapshot = previous;
+            }
+          } catch { /* A quota failure cannot authorize an older server write. */ }
+          throw new FlightSaveConflict();
+        }
         if (saved) {
           try {
             const marker = localStorage.getItem(pendingKey);
@@ -264,13 +306,15 @@ export class FlightStore {
               if (unchanged || (marker === null && primary === this.lastAcknowledged)) {
                 if (marker !== null) localStorage.removeItem(pendingKey);
                 if (primary !== serialized) localStorage.setItem(key, serialized);
+                if (connection === this.connection) this.localSnapshot = serialized;
               }
             }
           } catch { /* A server acknowledgement remains valid without local storage. */ }
           if (connection === this.connection) this.lastAcknowledged = serialized;
           return "server";
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof FlightSaveConflict) throw error;
         /* Fall back to a local save. */
       }
     if (connection === this.connection && revision === this.revision) this.online = false;
