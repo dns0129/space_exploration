@@ -5,6 +5,7 @@ import { archive } from "./archive.mjs";
 import { offlineGuide, offlineGuideName } from "./offline-guide.mjs";
 import { build } from "vite";
 import { runtimeTerrain } from "./runtime-terrain.mjs";
+import { prepareInlineImage, loadInlineImage } from "./standalone-images.mjs";
 
 const project = fileURLToPath(new URL("../", import.meta.url));
 const filename = "voyager-warp.html";
@@ -54,22 +55,26 @@ const result = await build({
       enforce: "pre",
       transform(code, id) {
         if (id.endsWith("/shared/terrain-fields.mjs")) return {
-          code: code.replace(rasterDeclaration[0], 'const rasterDefinitions = JSON.parse(document.getElementById("canonical-height-data").textContent);'),
+          // FlightStore checks for this marker in offline copies, including
+          // loopback servers. Discard the duplicate text but retain the node.
+          code: code.replace(rasterDeclaration[0], `const rasterDefinitions = (() => {
+            const block = document.getElementById("canonical-height-data");
+            const data = JSON.parse(block.textContent);
+            block.textContent = "";
+            return data;
+          })();`),
           map: null,
         };
         if (!id.endsWith("/src/scene-textures.ts")) return;
-        const location = "`${import.meta.env.BASE_URL}textures/${file}`";
+        const location = "this.loader.loadAsync(`${import.meta.env.BASE_URL}textures/${file}`)";
         if (!code.includes(location))
           throw new Error("Texture loader changed; update the export adapter.");
         embeddedTextureLoader = true;
         return {
           // Leave the images out of Vite's JS parser. Deferred modules run
           // after the parser has populated the inert data blocks below.
-          code: `function inlineTexture(file: string) {
-            const uri = document.getElementById("${texturePrefix}" + file)?.textContent;
-            if (!uri) throw new Error("离线贴图缺失 " + file);
-            return uri;
-          }\n` + code.replaceAll(location, "inlineTexture(file)"),
+          code: `${loadInlineImage}\n` + code.replaceAll(location,
+            `loadInlineImage(this.loader, document.getElementById("${texturePrefix}" + file), file)`),
           map: null,
         };
       },
@@ -125,15 +130,18 @@ html = html.replace(
 );
 
 // Keep large base64 runs out of both the executable module and JS string
-// concatenations with the Chinese UI. Only the requested image enters JS.
+// concatenations with the Chinese UI. Compact each data block immediately
+// while parsing so only one file at a time needs a temporary decode buffer.
 const endBody = html.lastIndexOf("</body>");
 if (endBody < 0 || !textureFiles.length) throw new Error("Cannot embed offline texture data.");
-const parts = [Buffer.from(html.slice(0, endBody))];
+const parts = [Buffer.from(html.slice(0, endBody)),
+  Buffer.from(`<script>const voyagerPrepareImage = ${prepareInlineImage};</script>\n`)];
+const compact = Buffer.from("<script>voyagerPrepareImage(document.currentScript.previousElementSibling)</script>\n");
 for (const file of textureFiles) {
   if (!/^[a-zA-Z0-9_./-]+$/.test(file)) throw new Error(`Unsafe offline texture name: ${file}`);
   const image = await readFile(join(project, "public/textures", file));
   const mime = file.endsWith(".png") ? "image/png" : "image/jpeg";
-  parts.push(Buffer.from(`<script id="${texturePrefix}${file}" type="application/x-voyager-image">data:${mime};base64,${image.toString("base64")}</script>\n`, "ascii"));
+  parts.push(Buffer.from(`<script id="${texturePrefix}${file}" type="application/x-voyager-image">data:${mime};base64,${image.toString("base64")}</script>\n`, "ascii"), compact);
 }
 parts.push(Buffer.from(html.slice(endBody)));
 const documentBytes = Buffer.concat(parts);
