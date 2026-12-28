@@ -754,10 +754,14 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.target instanceof Element) {
-    if (event.target.closest("input, select, textarea, a, dialog")) return;
-    // Retain native activation with Space/Enter. Zoom, reset and help must
-    // also work after a keyboard user has moved focus to a map button.
-    if (event.target.closest("button") && !(starMap?.active && ["r", "h", "+", "=", "-"].includes(event.key.toLowerCase()))) return;
+    if (event.isComposing || event.target.closest("input, select, textarea, a, dialog, [contenteditable]")) return;
+    const button = event.target.closest("button");
+    if (button) {
+      // Keep Space/Enter for native activation while the player frames a landing site.
+      const placement = !starMap?.active && button.matches("#place-ship, #place-person");
+      const viewShortcut = (starMap?.active || placement) && ["r", "h", "+", "=", "-"].includes(event.key.toLowerCase());
+      if (!viewShortcut && !(placement && event.key.startsWith("Arrow"))) return;
+    }
   }
   if (
     event.ctrlKey ||

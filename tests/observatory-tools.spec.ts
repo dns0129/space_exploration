@@ -94,6 +94,49 @@ async function assertCleanPhoto(page: Page) {
     && document.documentElement.scrollHeight <= innerHeight)).toBe(true);
 }
 
+test("放置按钮聚焦时可旋转、缩放、复位和查看帮助，保留空格与回车操作", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop", "键盘输入由桌面视口覆盖");
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await observe(page);
+  await page.locator("#place-ship").click();
+  await expect(page.locator("#placement-hint")).toBeVisible();
+  const ship = page.locator("#place-ship");
+  const canvas = page.locator("#canvas-host canvas");
+  await ship.focus();
+  // With rotation paused, turning the view must draw a new frame.
+  await expect(canvas).toHaveAttribute("data-observation-frame-idle", "true");
+  const frames = await canvas.getAttribute("data-world-render-count");
+  await page.keyboard.press("ArrowRight");
+  await expect(canvas).not.toHaveAttribute("data-world-render-count", frames!);
+  await page.keyboard.press("h");
+  await expect(page.locator("#help-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#help-dialog")).toBeHidden();
+  await expect(ship).toBeFocused();
+  await expect(ship).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(ship).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Enter");
+  await expect(ship).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#place-person").click();
+  await page.locator("#place-person").focus();
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-placement", "person");
+  const altitude = () => page.locator("#altitude").evaluate(node => Number(node.textContent!.replace(/\D/g, "")));
+  await expect.poll(altitude).toBeGreaterThan(0);
+  const before = await altitude();
+  await page.keyboard.press("=");
+  await expect.poll(altitude).toBeLessThan(before);
+  const close = await altitude();
+  await page.keyboard.press("r");
+  await expect.poll(altitude).toBeGreaterThan(close);
+  await expect(page.locator("#canvas-host")).toHaveAttribute("data-placement", "person");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#canvas-host")).not.toHaveAttribute("data-placement");
+  expect(errors).toEqual([]);
+});
+
 test("地表放置支持取消和拖动选点，切换天体会取消且非固体天体禁用", async ({ page }, info) => {
   test.setTimeout(180_000);
   const mobile = info.project.name === "mobile";
