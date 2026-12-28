@@ -203,14 +203,26 @@ test("冰谷着陆、攀升和上层大气交接共用一份裁剪几何，升�
   camera.up.copy(env.outward);
   camera.lookAt(ship.localPositionM);
   let drawn: THREE.BufferGeometry | undefined, released = 0;
-  const renderer = { shadowMap: { type: THREE.PCFSoftShadowMap },
-    render: () => { if (surface.group.visible) drawn = surface["horizon"]!.geometry; } } as unknown as THREE.WebGLRenderer;
+  let hasDepth = true, late = false, fail = false;
+  const renderer = {
+    shadowMap: { type: THREE.PCFSoftShadowMap },
+    getRenderTarget: () => ({ depthBuffer: hasDepth }),
+    render: () => {
+      if (surface.group.visible) drawn = surface["horizon"]!.geometry;
+      late = surface["skyMaterial"].depthTest;
+      expect(surface.sky.renderOrder).toBe(late ? -13.5 : -20);
+      if (fail) throw Error("lost context");
+    },
+  } as unknown as THREE.WebGLRenderer;
   const fly = (altitudeKm: number) => {
     const weight = THREE.MathUtils.smoothstep(altitudeKm / height, atmosphereEntry.lower, atmosphereEntry.upper);
     surface.update(ship, camera, sun, undefined, { ...env, altitudeKm, groundAltitudeKm: altitudeKm },
       undefined, false, weight);
     drawn = undefined;
     surface.renderLocal(renderer, scene, camera);
+    expect(late).toBe(hasDepth && weight === 0);
+    expect(surface.sky.renderOrder).toBe(-20);
+    expect(surface["skyMaterial"].depthTest).toBe(false);
     return drawn as THREE.BufferGeometry | undefined;
   };
   try {
@@ -220,6 +232,16 @@ test("冰谷着陆、攀升和上层大气交接共用一份裁剪几何，升�
     expect(clipped).not.toBe(surface["horizon"]!.geometry);
     clipped!.addEventListener("dispose", () => ++released);
     for (const km of [height * .68, height * .5, 16, 1, 0, 14, 16, height * .82]) expect(fly(km)).toBe(clipped);
+    hasDepth = false;
+    expect(fly(0)).toBe(clipped);
+    hasDepth = true;
+    const source = surface["horizon"]!.geometry;
+    fail = true;
+    expect(() => fly(0)).toThrow("lost context");
+    expect(surface.sky.renderOrder).toBe(-20);
+    expect(surface["skyMaterial"].depthTest).toBe(false);
+    expect(surface["horizon"]!.geometry).toBe(source);
+    fail = false;
     expect(fly(upper + .5)).toBeUndefined();
     expect(fly(upper - .5)).toBe(clipped);
     expect(released).toBe(0);

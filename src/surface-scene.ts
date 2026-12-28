@@ -180,7 +180,12 @@ export class SurfaceScene {
         // Local terrain provides its own clouds and aerial perspective.
         // Leave a margin at the limb for the globe's polygonal silhouette.
         float horizonDip = sqrt(max(altitude * (2.0 * radius + altitude), 0.0)) / (radius + altitude);
-        if (terrainClouds > 0.5 && dot(ray,up) < -horizonDip - 0.01) discard;
+        // This pass only blends radiance and never writes depth. Transparent
+        // black leaves the target untouched and permits early depth tests.
+        if (terrainClouds > 0.5 && dot(ray,up) < -horizonDip - 0.01) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
         // At grazing angles the last row of triangles can fall just below the
         // reference sphere. Use full extinction there, as on the terrain ray.
         vec4 atmosphere = scatterAirSegment(up, altitude, ray, radius, height,
@@ -409,9 +414,26 @@ export class SurfaceScene {
       renderer.render(scene, camera);
       return;
     }
+    // The three tidal surfaces already include the air and cloud radiance
+    // along each ray. Draw their opaque pixels before the distant sky, but
+    // keep the original order during the translucent orbital handoff.
+    const sky = this.skyMaterial;
+    const depthSky = this.sky.visible && this.cloudUniforms.cloudKind.value > 0
+      && sky.uniforms.terrainClouds.value === 1 && this.horizon?.material.opacity === 1
+      && renderer.getRenderTarget?.()?.depthBuffer;
+    const order = this.sky.renderOrder, depthTest = sky.depthTest;
     this.visibleGround.update(camera, this.horizon, this.collisionGround);
-    try { renderer.render(scene, camera); }
-    finally { this.visibleGround.restore(); }
+    try {
+      if (depthSky) {
+        this.sky.renderOrder = -13.5; // After the walking grid and before contact shadows.
+        sky.depthTest = true;
+      }
+      renderer.render(scene, camera);
+    } finally {
+      this.sky.renderOrder = order;
+      sky.depthTest = depthTest;
+      this.visibleGround.restore();
+    }
   }
 
   /** The last kilometre is drawn in the terrain pass. Match its sky and
