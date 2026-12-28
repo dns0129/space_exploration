@@ -304,17 +304,39 @@ test("空间站窗外复用轨道地球、云层、夜景与大气，并保持�
     await page.locator("#flight-pause").click();
     await expect(canvas).toHaveAttribute("data-surface-frame-idle", "true");
     const beforeUpload = Number(await canvas.getAttribute("data-world-render-count"));
+    // Global maps and detail tiles load independently. Observe the actual
+    // frames, including a fade that finishes before the last 8K image decodes.
+    await page.evaluate(() => {
+      const state = (window as any).stationEarthTest;
+      const scene = state.scene, record = scene.recordFlightRender;
+      state.upgradeFrames = { partial: 0, globals: 0, complete: 0 };
+      scene.recordFlightRender = function () {
+        record.call(this);
+        const canvas = this.renderer.domElement, n = this.worldRenderCount;
+        const blend: number[] = this.flightModelById.get("earth").surface.material.uniforms.detailBlend.value.toArray();
+        const frames = state.upgradeFrames;
+        if (blend.some(v => v > 0 && v < 1)) frames.partial ||= n;
+        if (canvas.dataset.earthMaps === "8k") {
+          frames.globals ||= n;
+          if (blend.every(v => v === 1)) frames.complete ||= n;
+        }
+      };
+    });
     await page.locator("#flight-quality").selectOption("ultra");
     await expect(canvas).toHaveAttribute("data-earth-maps", "8k", { timeout: 90_000 });
-    await expect.poll(async () => Number(await canvas.getAttribute("data-world-render-count"))).toBeGreaterThan(beforeUpload);
-    const afterUpload = Number(await canvas.getAttribute("data-world-render-count"));
     await expect(canvas).toHaveAttribute("data-earth-detail-tiles", "4", { timeout: 90_000 });
     await expect.poll(() => page.evaluate(() => {
       const scene = (window as any).stationEarthTest.scene;
       return scene.flightModelById.get("earth").surface.material.uniforms.detailBlend.value.toArray();
     }), { timeout: 30_000 }).toEqual([1, 1, 1, 1]);
-    await expect.poll(async () => Number(await canvas.getAttribute("data-world-render-count"))).toBeGreaterThan(afterUpload);
+    await expect.poll(() => page.evaluate(() => (window as any).stationEarthTest.upgradeFrames.complete)).toBeGreaterThan(beforeUpload);
     await expect(canvas).toHaveAttribute("data-surface-frame-idle", "true");
+    const { partial, globals: afterUpload, complete: afterFade } = await page.evaluate(() =>
+      (window as any).stationEarthTest.upgradeFrames);
+    expect(partial).toBeGreaterThan(beforeUpload);
+    expect(afterUpload).toBeGreaterThan(beforeUpload);
+    expect(afterFade).toBeGreaterThan(partial);
+    expect(afterFade).toBeGreaterThanOrEqual(afterUpload);
     const upgraded = await page.evaluate(() => {
       const state = (window as any).stationEarthTest, scene = state.scene;
       const earth = scene.flightModelById.get("earth");
@@ -325,8 +347,8 @@ test("空间站窗外复用轨道地球、云层、夜景与大气，并保持�
     });
     expect(upgraded).toEqual({ sameModel: true, sameMaterial: true, detailCountUnchanged: true, cloudMapShared: true });
     await page.screenshot({ path: info.outputPath("station-shared-earth-ultra.png") });
-    await writeFile(info.outputPath("station-earth-ultra-metrics.json"), JSON.stringify({ beforeUpload, afterUpload,
-      afterFade: Number(await canvas.getAttribute("data-world-render-count")), ...upgraded }, null, 2));
+    await writeFile(info.outputPath("station-earth-ultra-metrics.json"), JSON.stringify({
+      beforeUpload, partial, afterUpload, afterFade, ...upgraded }, null, 2));
   }
   expect(errors).toEqual([]);
 });
