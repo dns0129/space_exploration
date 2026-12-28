@@ -320,7 +320,10 @@ export class WalkingDynamics {
     this.pitch = saved.pitch;
     this.grounded = saved.grounded;
     this.active = true;
-    this.alignToSurface();
+    // Realign legacy poses that point through the terrain. An already
+    // upright suit should keep its exact orientation across paused restores.
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.orientation);
+    if (up.distanceToSquared(this.outward) > 1e-20) this.alignToSurface();
     this.updatePosition();
     this.createPhysics(ship);
   }

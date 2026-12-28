@@ -74,6 +74,28 @@ test("tidal transfers avoid the disk barrier and return to solar space", () => {
   }
 });
 
+test("reloading an unchanged walking checkpoint from orbit keeps the exact surface coordinates and facing", async () => {
+  await initializeWalkingPhysics();
+  for (const target of tidalWorlds) {
+    const ship = new ShipDynamics(), explorer = new WalkingDynamics();
+    try {
+      assert.equal(ship.placeOnSurface(target, tidalLandingPoint(target)), null);
+      assert.equal(explorer.disembark(ship), null);
+      const saved = validateFlightState({ ...ship.snapshot(), walking: explorer.snapshot() });
+      assert.ok(saved?.walking);
+      const restored = new ShipDynamics();
+      restored.jump(target);
+      assert.equal(restored.localFrame.bodyId, target);
+      assert.ok(restored.restore(saved));
+      explorer.restore(saved.walking, restored);
+      assert.deepEqual(validateFlightState({ ...restored.snapshot(), walking: explorer.snapshot() }), saved, target);
+      // Older poses that do not match the local vertical still need correction.
+      explorer.restore({ ...saved.walking, orientation: [0, 0, 0, 1] }, restored);
+      assert.ok(new THREE.Vector3(0, 1, 0).applyQuaternion(explorer.orientation).dot(explorer.outward) > 0.999999);
+    } finally { explorer.reset(); }
+  }
+});
+
 test("all three destinations support the full warp, atmospheric landing, EVA, reload and ascent route", async () => {
   await initializeWalkingPhysics();
   for (const target of tidalWorlds) {

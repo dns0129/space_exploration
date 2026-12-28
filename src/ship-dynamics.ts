@@ -288,7 +288,16 @@ export class ShipDynamics {
       const reference = saved.referenceFrame;
       const body = this.config.bodies.find(candidate => candidate.id === reference.bodyId);
       if (body) {
-        this.setBodyRadialM(body, new THREE.Vector3().fromArray(reference.radialM));
+        if (this.frame.bodyId === body.id) {
+          // The old anchor can be thousands of kilometres above the landing
+          // site. Subtracting and adding it perturbs an unchanged save. Use
+          // the body's centre and rebase with the exact stored metre offset.
+          this.frame = new FloatingOriginFrame(this.scale, {
+            originUniverse: body.position, systemId: this.systemId, bodyId: body.id,
+          });
+          this.localPosition.fromArray(reference.radialM);
+          this.recenterLocalFrame();
+        } else this.setBodyRadialM(body, new THREE.Vector3().fromArray(reference.radialM));
         // Keep the compatible universe projection byte-stable; the exact radial
         // is authoritative and its projection may differ by one universe ULP.
         this.position.fromArray(saved.position);
