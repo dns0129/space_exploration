@@ -202,7 +202,3 @@ The red-supergiant shader preserves the map colour and adds slow convection modu
 用 `python3 scripts/generate-gargantua-textures.py --check` 可以在本地解码九张 JPEG，核对像素尺寸、SHA-256 和三档资源的关联。此命令不会改写文件。
 
 网站首页的 [米勒星](public/site/miller.jpg)、[曼恩星](public/site/mann.jpg) 和 [埃德蒙斯星](public/site/edmunds.jpg) 是本项目超清画质下的 WebGL 实景截图。三张图均使用游戏中的推荐降落点和无界面镜头。米勒星展示离舱后步行的视角，另外两张展示飞船刚着陆时的视角。截图包含程序生成的地表、天空、吸积盘以及本项目的角色或飞船模型。
-
-## Web previews
-
-The WebP files in `src/site-art/` are delivery copies of the original posters in `public/site/` and the 4K Milky Way background in `public/textures/`. The chart discs in `src/site-art/atlas/` are 1024-pixel-wide conversions of the corresponding JPEGs in `public/textures/low/`. Each retains the source credits and terms listed above. They are separate from the original images used for observation and flight.

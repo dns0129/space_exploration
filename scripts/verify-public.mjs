@@ -77,14 +77,6 @@ async function verifyRevision() {
     }
     assert(revisionEmbedded, `Public ${name} JavaScript must embed the exact build revision`);
   }
-  const hero = home.match(/<link[^>]+rel="preload"[^>]+as="image"[^>]+href="([^"]+\.webp)"/)?.[1];
-  assert(hero, "Homepage must preload its lightweight Earth image");
-  for (const [url, local] of [[hero, "earth.webp"], ["textures/atlas/earth-day.webp", "atlas/earth-day.webp"],
-    ["textures/atlas/miller-4k.webp", "atlas/miller-4k.webp"]]) {
-    const image = await request(url, { method: "HEAD", headers: { "Accept-Encoding": "identity" } });
-    assert.equal(image.status, 200, url);
-    assert.equal(Number(image.headers.get("content-length")), (await stat(new URL(`../src/site-art/${local}`, import.meta.url))).size, url);
-  }
   // A valid JS entry alone cannot detect a missing or stale public texture.
   evidence.tidalImages = [];
   for (const id of ["miller", "mann", "edmunds"]) {

@@ -9,13 +9,6 @@ import type { BodyId } from "./solar-system";
 
 const lowTextureSources = new Set(lowTextureManifest);
 const surfaceMapsByFile = new Map(Object.values(SURFACE_MAPS).map(map => [map.file, map]));
-// The website ships dedicated 1K chart discs. Never cache one under
-// the key used by a flight or observation, even in the lowest preset.
-function chartImage(file: string) {
-  return import.meta.env.VITE_PUBLIC_SITE === "true" && file.startsWith("low/") && file.endsWith(".jpg")
-    ? `atlas/${file.slice(4, -4)}.webp` : file;
-}
-
 const surfaceRetryMs = 20_000;
 export const surfaceIdleMs = 60_000;
 
@@ -117,7 +110,7 @@ export class SceneTextures {
     const map = SURFACE_MAPS[id];
     if (!map) return;
     const compact = map.compactFile ?? map.file;
-    const file = lowTextureSources.has(compact) ? chartImage(`low/${compact}`) : compact;
+    const file = lowTextureSources.has(compact) ? `low/${compact}` : compact;
     return { file, key: this.surfaceFile(map.file) === file ? map.file : `atlas/${file}` };
   }
 
@@ -126,13 +119,6 @@ export class SceneTextures {
   }
 
   private loadImage(file: string, signal?: AbortSignal) {
-    if (file.startsWith("atlas/")) {
-      return loadTextureImage(this.loader, file, signal).catch(() => {
-        signal?.throwIfAborted();
-        this.assertOpen();
-        return loadTextureImage(this.loader, `low/${file.slice(6, -5)}.jpg`, signal);
-      });
-    }
     const width = surfaceMapsByFile.get(file)?.width;
     // Earth channels, panoramas, resized images and atlas discs retain
     // their original orientation and HTML image processing.
@@ -232,7 +218,7 @@ export class SceneTextures {
    * the two compact sources once, before either is submitted to WebGL. */
   async loadEarthPreview() {
     const sources = await Promise.allSettled([
-      this.decode(chartImage("low/earth-day.jpg")), this.decode(chartImage("low/earth-clouds-4k.jpg")),
+      this.decode("low/earth-day.jpg"), this.decode("low/earth-clouds-4k.jpg"),
     ]);
     try {
       this.assertOpen();

@@ -5,5 +5,5 @@ export interface TerrainField {
 }
 export const terrainDefinitions: Record<string, Omit<TerrainField, 'width' | 'height' | 'data' | 'waterMask'>>;
 export function getTerrainHeightField(id: string): TerrainField | undefined;
-export function prepareTerrainFields(ids: string[], progress?: (fraction: number) => void): Promise<void>;
+export function prepareTerrainFields(ids: string[]): Promise<void>;
 export function registerTerrainHeightField(id: string, field: TerrainField): void;

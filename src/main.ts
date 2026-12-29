@@ -500,7 +500,7 @@ async function start(id: BodyId = state.body, navigationOnly = false) {
       showError,
     );
     if (initialScene) scene.setLoadingView(true);
-    const shown = navigationOnly ? await scene.prepareNavigation(publicSite) : await scene.selectBody(id, (percent) => {
+    const shown = navigationOnly ? await scene.prepareNavigation() : await scene.selectBody(id, (percent) => {
       if (version !== requestVersion) return;
       $("#loading-text").textContent =
         `正在展开${getBody(id).name} · ${percent}%`;
@@ -829,12 +829,9 @@ $("#mode-flight").addEventListener("click", async () => {
   const version = ++requestVersion;
   setControlsReady(false);
   $("#loading-overlay").hidden = false;
-  $("#loading-progress").style.width = "0%";
-  $("#loading-text").textContent = "正在准备航行";
-  $("#loading-overlay small").textContent = "准备地形、贴图与飞船";
+  $("#loading-overlay small").textContent = "准备飞船与恒星航区";
   try {
     const ready = await flight.launch(scene, bridgeShotPending ? "earth-station" : state.body, (p) => {
-      if (version !== requestVersion) return;
       $("#loading-text").textContent = `正在准备航行 · ${p}%`;
       $("#loading-progress").style.width = `${p}%`;
     });
