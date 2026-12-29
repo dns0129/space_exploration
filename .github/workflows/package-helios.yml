@@ -1,0 +1,47 @@
+name: Package HELIOS 07
+on:
+  push:
+    branches: [release/helios-v1.0.0]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c0f739aa91e7f1394d81a7ca90d708dbbe302da3
+          persist-credentials: false
+      - name: Reassemble and verify original files
+        run: |
+          mkdir payload
+          cat Helios/release/Expedition.part0* > payload/Helios-Expedition.zip
+          cp Helios/release/Helios-Models.zip Helios/release/Helios-Tour.mp4 payload/
+          git archive --format=zip HEAD Helios/.gitignore Helios/README.md Helios/package.json Helios/package-lock.json Helios/src Helios/public Helios/tests Helios/tools > payload/Helios-source.zip
+          cd payload
+          grep '  Helios-Expedition.zip$' ../Helios/release/SHA256SUMS.txt | sha256sum -c -
+          unzip -q Helios-Expedition.zip
+          grep -vE '  Helios-(offline|source).zip$' ../Helios/release/SHA256SUMS.txt | sha256sum -c -
+          zip -q Helios-offline.zip Helios.html README.md CREDITS.txt
+          sha256sum Helios* CREDITS.txt README.md > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helios-07
+          path: payload/*
+          compression-level: 0
+          retention-days: 1
+  upload:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: helios-07
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          gh release upload helios-v1.0.0 Helios* README.md CREDITS.txt SHA256SUMS.txt
