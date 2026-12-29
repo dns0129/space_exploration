@@ -1,0 +1,44 @@
+name: Package Voyager v0.6.0
+on:
+  push:
+    branches: [release/voyager-v0.6.0]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/voyager-v0.6.0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-fund --no-audit
+      - run: npm run export && npm run export:directory
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voyager-v0.6.0
+          path: dist-standalone/*.zip
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  upload:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: voyager-v0.6.0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum voyager-warp.zip voyager-directory.zip > SHA256SUMS.txt
+          gh release upload voyager-v0.6.0 voyager-warp.zip voyager-directory.zip SHA256SUMS.txt
