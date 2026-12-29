@@ -63,7 +63,7 @@ export class StarMapScene {
 
   constructor(private readonly renderer: THREE.WebGLRenderer, private readonly hdr: HdrPipeline,
     private readonly skyFrame: SkyFrameCache, private readonly labels: HTMLElement,
-    texture: THREE.Texture, private readonly modelFor: (id: BodyId) => Promise<PlanetModel>,
+    texture: THREE.Texture | null, private readonly modelFor: (id: BodyId) => Promise<PlanetModel>,
     private readonly select: (target: MapTarget) => void) {
     this.sky.setTexture(texture);
     this.scene.add(this.sky.mesh, this.orbits.mesh, this.galaxyLinks, new THREE.AmbientLight(0x9eb8d2, 0.35));

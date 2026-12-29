@@ -699,11 +699,20 @@ export class SolarScene {
 
   /** Map and flight links don't need to compile or display a temporary
    * close-up or fetch its terrain. Each mode loads its own visible bodies. */
-  async prepareNavigation() {
+  async prepareNavigation(progressive = false) {
     this.hideStarMap();
     this.leaveFlight();
     const version = ++this.selectionVersion;
-    await this.loadSpaceTextures();
+    // The chart already has procedural stars and can accept input while
+    // the panorama downloads. Explicit close-ups still wait for their sky.
+    const sky = this.loadSpaceTextures();
+    if (progressive) {
+      const revision = this.textureRevision;
+      void sky.catch(() => {
+        if (!this.destroyed && revision === this.textureRevision && !this.galaxy)
+          this.renderer.domElement.dataset.textureError = "true";
+      });
+    } else await sky;
     return !this.destroyed && version === this.selectionVersion;
   }
 
@@ -721,12 +730,13 @@ export class SolarScene {
       if (this.currentModel?.body.id === "earth")
         for (const detail of this.earthDetails.values()) detail.clearTiles();
     }
-    await prepareTerrainFields([id]);
-    await this.loadSpaceTextures();
-    const maps =
-      id === "earth" ? await this.loadEarthTextures(onProgress) : undefined;
     if (SURFACE_MAPS[id]) onProgress(40);
-    const lazyMap = id !== "earth" ? await this.loadSurfaceMap(id, version) : null;
+    const [maps, lazyMap] = await Promise.all([
+      id === "earth" ? this.loadEarthTextures(p => onProgress(Math.round(p * 0.8))) : undefined,
+      id !== "earth" ? this.loadSurfaceMap(id, version) : null,
+      prepareTerrainFields([id]),
+      this.loadSpaceTextures(),
+    ]);
     if (this.pendingSurfaceSelection?.version === version) this.pendingSurfaceSelection = undefined;
     if (this.destroyed || version !== this.selectionVersion) return false;
     let model = this.models.get(id);
@@ -783,9 +793,8 @@ export class SolarScene {
 
   showStarMap(selection: MapSelection, labels: HTMLElement, onSelect: (target: MapTarget) => void) {
     this.leaveFlight();
-    if (!this.galaxy) return;
     this.earthObservationExpires = undefined;
-    this.starMap ??= new StarMapScene(this.renderer, this.hdr, this.skyFrame, labels, this.galaxy,
+    this.starMap ??= new StarMapScene(this.renderer, this.hdr, this.skyFrame, labels, this.galaxy ?? null,
       id => this.modelForStarMap(id), onSelect);
     if (!this.starMap.active) this.frameLimiter.reset();
     this.controls.enabled = false;
@@ -873,6 +882,7 @@ export class SolarScene {
         return;
       }
       this.galaxy = texture;
+      this.starMap?.setSky(texture);
       this.useSystemBackground(this.backgroundSystem);
       this.surfaceGalaxySky.setTexture(texture);
     }).finally(() => { this.spacePromise = undefined; });
@@ -1768,8 +1778,13 @@ export class SolarScene {
     this.observationTarget = undefined;
     const version = ++this.selectionVersion;
     const system = getBody(id).systemId ?? 'solar';
-    await prepareTerrainFields(config.bodies.filter(body => bodySystem(body) === system).map(body => body.id));
-    if (placement?.kind === "person") await initializeWalkingPhysics();
+    await Promise.all([
+      this.prepareFlightSystem(config, system, p => {
+        if (!this.destroyed && version === this.selectionVersion) onProgress(Math.round(p * 0.8));
+      }),
+      this.loadSpaceTextures(),
+      placement?.kind === "person" ? initializeWalkingPhysics() : undefined,
+    ]);
     if (this.destroyed || version !== this.selectionVersion) return false;
     const dynamics = new ShipDynamics(config);
     const walker = new WalkingDynamics(config);
@@ -1779,8 +1794,7 @@ export class SolarScene {
       const error = dynamics.placeOnSurface(id, placement.normal);
       if (error) throw new Error(error);
     } else dynamics.jump(id);
-    await this.loadSpaceTextures();
-    if (system === "solar") await this.loadEarthTextures(onProgress);
+    if (placement) onProgress(85);
     const landingMap = placement ? await this.loadSurfaceMap(id, version) : null;
     if (this.pendingSurfaceSelection?.version === version) this.pendingSurfaceSelection = undefined;
     if (this.destroyed || version !== this.selectionVersion) return false;
@@ -2001,10 +2015,18 @@ export class SolarScene {
     const config = this.dynamics?.config ?? world;
     await this.prepareFlightSystem(config, "solar");
   }
-  private async prepareFlightSystem(config: WorldConfig, system: SystemId) {
+  private async prepareFlightSystem(config: WorldConfig, system: SystemId, onProgress?: (percent: number) => void) {
+    // Report finished work in both parallel stages. A cached Earth or a
+    // lower-resolution retry must not reset progress or finish it early.
+    const ids = config.bodies.filter(body => bodySystem(body) === system).map(body => body.id);
+    const solar = system === "solar";
+    let heights = 0, images = 0;
+    const report = () => onProgress?.(solar ? (heights + images) / 2 : heights);
+    const terrainProgress = (fraction: number) => { heights = 100 * fraction; report(); };
+    const imageProgress = (p: number) => { images = Math.max(images, p); report(); };
     await Promise.all([
-      prepareTerrainFields(config.bodies.filter(body => bodySystem(body) === system).map(body => body.id)),
-      system === "solar" ? this.loadEarthTextures(() => {}) : undefined,
+      prepareTerrainFields(ids, terrainProgress).then(() => terrainProgress(1)),
+      solar ? this.loadEarthTextures(imageProgress).then(() => imageProgress(100)) : undefined,
     ]);
   }
   showBridgeEarthShot(): string | null {

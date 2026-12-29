@@ -149,7 +149,7 @@ svg {
   inset: -108px -56px 0;
   background:
     linear-gradient(90deg, #080b10 1%, #080b10b8 38%, #080b1066 75%, #080b10a8),
-    url("/textures/milky-way-4k.jpg") center/cover;
+    url("./site-art/milky-way.webp") center/cover;
   opacity: 0.55;
 }
 .hero-copy {

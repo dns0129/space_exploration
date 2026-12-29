@@ -48,6 +48,15 @@ await build({
 // The 8K Earth DEM is still used by the online renderer and must remain here.
 for (const file of ["surface-material-atlas.jpg", "centauri-milky-way-4k.jpg"])
   await rm(join(output, "textures", file), { force: true });
+// Keep chart-only assets out of both offline archives.
+const chart = join(output, "textures/atlas");
+await mkdir(chart, { recursive: true });
+const variants = JSON.parse(await readFile(join(project, "shared/texture-variants.json"), "utf8"));
+for (const name of variants) {
+  if (!name.endsWith(".jpg") || name === "earth-night.jpg" || name === "milky-way-4k.jpg") continue;
+  const preview = name.replace(/\.jpg$/, ".webp");
+  await copyFile(join(project, "src/site-art/atlas", preview), join(chart, preview));
+}
 await rename(join(output, "index.html"), join(output, "game.html"));
 await rename(join(output, "site.html"), join(output, "index.html"));
 await writeFile(join(output, ".nojekyll"), "");
