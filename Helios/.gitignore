@@ -1,0 +1,6 @@
+local/
+node_modules/
+dist/
+builds/
+qa/
+.DS_Store

@@ -1,5 +1,13 @@
 # 星际探索 · 远航 VOYAGER
 
+## 远昼号 · HELIOS 07
+
+[驾驶远昼号](https://dns0129.github.io/space_exploration/helios/) · [离线版](https://dns0129.github.io/space_exploration/helios/Helios-offline.zip) · [完整体验包](https://dns0129.github.io/space_exploration/helios/Helios-Expedition.zip) · [66 秒短片](https://dns0129.github.io/space_exploration/helios/Helios-Tour.mp4) · [影册](https://dns0129.github.io/space_exploration/helios/Helios-Atlas.html) · [模型](https://dns0129.github.io/space_exploration/helios/Helios-Models.zip) · [速查图](https://dns0129.github.io/space_exploration/helios/Helios-Guide.png) · [独立源码与手册](Helios/)
+
+![远昼号驾驶舱](Helios/Helios.jpg)
+
+## 远航 VOYAGER
+
 **交互星图**取代原有观测入口：在顶部点击“星图”，查看六处航区与当前恒星系概况；点击行星展开它的卫星轨道，点击卫星查看参数，再选择近距离观测或驾驶飞船前往。2D 俯视与 3D 轨道视角连续切换，星球沿用原有影像和材质，支持拖动、双指缩放、暂停动态及逐层返回。星图采用压缩距离与演示运动；原有 `#planet=` 近观链接、地表放置和摄影保留。
 
 网站源码和自动部署配置已加入仓库：每次推送到 `main`，GitHub Actions 构建首页与游戏并发布到 GitHub Pages。首次启用、在线存档和部署验证见 [网站发布说明](docs/WEBSITE.md)。公开地址在 Pages 启用且部署成功后为 `https://dns0129.github.io/space_exploration/`。

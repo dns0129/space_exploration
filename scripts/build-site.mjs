@@ -84,3 +84,9 @@ if (!home.includes(base + "assets/") || !game.includes(base + "assets/"))
 console.log(
   `Website built for ${base} at revision ${revision.slice(0, 7)} with ${(download.size / 1024 / 1024).toFixed(1)} MiB offline download. Public website uses browser-local saves.`,
 );
+
+// Keep the independent HELIOS game and its downloads under a separate route.
+const helios = join(project, 'Helios');
+for (const args of [['ci','--no-fund','--no-audit'],['test'],['run','build']])
+  execFileSync('npm',args,{cwd:helios,stdio:'inherit'});
+execFileSync(process.execPath,['tools/publish.mjs',join(output,'helios')],{cwd:helios,stdio:'inherit'});

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#02080e">
+<title>远昼号 · HELIOS</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' rx='15' fill='%23091019'/%3E%3Cpath d='M6 60L40 7L73 60L40 44Z' fill='%2394efff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="game">
+<canvas id="world" aria-label="远昼号三维星际探索"></canvas>
+<div id="vignette"></div>
+<canvas id="hud"></canvas>
+<div id="ui"></div>
+<div id="touch"></div>
+<div id="toast" role="status"></div>
+<div id="fade"></div>
+<div id="overlay" hidden></div>
+<div id="loading">
+  <div class="loadingMark">H E L I O S</div>
+  <div class="loadingName">远 昼 号</div>
+  <div class="track"><i id="loadBar"></i></div>
+  <div id="loadState">正在接入舰桥</div>
+</div>
+</main>
+<script src="app.js"></script>
+</body></html>
